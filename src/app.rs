@@ -4,6 +4,7 @@
 use eframe::egui::{self, Color32, RichText, Sense};
 
 use crate::model::{self, AuthMethod, Connection, Protocol};
+use crate::ssh::{SshSession, TermMsg};
 use crate::theme::{self, Palette};
 
 /// Estado do formulário de Nova conexão / Editar conexão.
@@ -126,9 +127,10 @@ pub struct JrcNexusApp {
     search: String,
     open: Option<usize>, // conexão aberta na tela de terminal
     server_mode: bool,   // false = Local
-    term_lines: Vec<String>,
+    term_buf: String,
     term_input: String,
     focus_term: bool,
+    ssh: Option<SshSession>,
     form: Option<ConnForm>,
 }
 
@@ -143,9 +145,10 @@ impl JrcNexusApp {
             search: String::new(),
             open: None,
             server_mode: false,
-            term_lines: Vec::new(),
+            term_buf: String::new(),
             term_input: String::new(),
             focus_term: false,
+            ssh: None,
             form: None,
         }
     }
@@ -174,9 +177,48 @@ impl JrcNexusApp {
     fn open_session(&mut self, idx: usize) {
         let c = self.connections[idx].clone();
         self.open = Some(idx);
-        self.term_lines = banner_lines(&c);
         self.term_input.clear();
         self.focus_term = true;
+        self.ssh = None;
+
+        if c.protocol == Protocol::Ssh && !c.user.trim().is_empty() {
+            // Conexão SSH real via russh.
+            self.term_buf = String::new();
+            self.ssh = Some(SshSession::connect(
+                c.host.clone(),
+                c.port,
+                c.user.clone(),
+                c.password.clone(),
+            ));
+        } else {
+            // Sem credencial (ou Telnet/Serial): modo eco local do protótipo.
+            self.term_buf = banner_echo(&c);
+        }
+    }
+
+    fn close_session(&mut self) {
+        self.open = None;
+        self.ssh = None; // encerra a thread SSH
+        self.term_buf.clear();
+        self.term_input.clear();
+    }
+
+    fn drain_ssh(&mut self, ctx: &egui::Context) {
+        let msgs = self.ssh.as_mut().map(|s| s.drain()).unwrap_or_default();
+        for m in msgs {
+            match m {
+                TermMsg::Data(d) => self.term_buf.push_str(&d),
+                TermMsg::Info(i) => {
+                    self.term_buf.push_str(&format!("[ {i} ]\n"));
+                }
+                TermMsg::Closed(c) => {
+                    self.term_buf.push_str(&format!("\n[ {c} ]\n"));
+                }
+            }
+        }
+        if self.ssh.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(30));
+        }
     }
 
     fn remove_connection(&mut self, idx: usize) {
@@ -194,6 +236,7 @@ impl JrcNexusApp {
 
 impl eframe::App for JrcNexusApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.drain_ssh(ctx);
         top_bar(self, ctx);
         side_bar(self, ctx);
 
@@ -661,13 +704,21 @@ fn group_card(ui: &mut egui::Ui, icon: GIcon, title: &str, subtitle: &str, selec
 
 fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
     let c = app.connections[idx].clone();
-    let prompt = format!("root@{}:~# ", c.name.to_lowercase().replace(' ', "-"));
+    let has_ssh = app.ssh.is_some();
+    let connected = app.ssh.as_ref().map(|s| !s.is_closed()).unwrap_or(false);
+    let (dot, status, status_color) = if !has_ssh {
+        ("○", "Eco local", Palette::MUTED)
+    } else if connected {
+        ("●", "Conectada", Palette::GREEN)
+    } else {
+        ("●", "Desconectada", Palette::AMBER)
+    };
 
     // Barra da sessão
     theme::panel().show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("●").color(Palette::GREEN));
-            ui.label(RichText::new("Conectada").color(Palette::GREEN).size(13.0));
+            ui.label(RichText::new(dot).color(status_color));
+            ui.label(RichText::new(status).color(status_color).size(13.0));
             ui.add_space(12.0);
             ui.label(RichText::new(&c.name).strong().size(16.0));
             theme::badge(ui, c.protocol.label(), Palette::ACCENT, Palette::ACCENT_DARK);
@@ -679,7 +730,7 @@ fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .clicked()
                 {
-                    app.open = None;
+                    app.close_session();
                 }
                 for label in ["Exportar sessão", "Copiar tela", "Snippets", "Arquivos"] {
                     ui.button(RichText::new(label).color(Palette::MUTED))
@@ -689,10 +740,14 @@ fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
         });
     });
 
+    if app.open.is_none() {
+        return; // sessão foi encerrada no botão acima
+    }
+
     ui.add_space(10.0);
 
-    // Área do terminal — digitável (eco local; canal SSH/telnet/serial real entra na próxima camada)
-    let mut submitted = false;
+    // Área do terminal
+    let mut submit: Option<String> = None;
     egui::Frame::new()
         .fill(Palette::TERM_BG)
         .stroke(egui::Stroke::new(1.0, Palette::BORDER))
@@ -703,11 +758,9 @@ fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
                 .auto_shrink([false, false])
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
-                    for line in &app.term_lines {
-                        ui.label(RichText::new(line).monospace().size(13.0).color(Palette::TERM_FG));
-                    }
+                    ui.label(RichText::new(&app.term_buf).monospace().size(13.0).color(Palette::TERM_FG));
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(&prompt).monospace().size(13.0).color(Palette::TERM_PROMPT));
+                        ui.label(RichText::new("»").monospace().size(13.0).color(Palette::TERM_PROMPT));
                         let resp = ui.add(
                             egui::TextEdit::singleline(&mut app.term_input)
                                 .frame(false)
@@ -721,34 +774,37 @@ fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
                             app.focus_term = false;
                         }
                         if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                            let cmd = app.term_input.trim_end().to_string();
-                            app.term_lines.push(format!("{prompt}{cmd}"));
-                            app.term_input.clear();
-                            submitted = true;
+                            submit = Some(std::mem::take(&mut app.term_input));
                         }
                     });
                 });
         });
 
-    if submitted {
-        app.focus_term = true; // mantém o cursor no terminal
+    if let Some(line) = submit {
+        if has_ssh {
+            // Envia pro servidor (o shell remoto ecoa e responde).
+            let mut data = line.into_bytes();
+            data.push(b'\n');
+            if let Some(s) = &app.ssh {
+                s.send_input(&data);
+            }
+        } else {
+            // Modo eco local.
+            app.term_buf.push_str(&line);
+            app.term_buf.push('\n');
+        }
+        app.focus_term = true;
     }
 }
 
-fn banner_lines(c: &Connection) -> Vec<String> {
-    vec![
-        format!("Trying {}...", c.host),
-        format!("Connected to {}.", c.host),
-        String::new(),
-        format!("Welcome to JRCNEXUS Desktop ({})", c.protocol.label()),
-        format!("* Sessão: {}  {}", c.name, c.endpoint()),
-        String::new(),
-        format!(
-            "[ Protótipo navegável — o canal {} real entra na próxima camada; por ora o terminal faz eco local ]",
-            c.protocol.label()
-        ),
-        String::new(),
-    ]
+fn banner_echo(c: &Connection) -> String {
+    format!(
+        "[ {} {} — modo eco local (sem conexão real) ]\n\n\
+         Para conectar de verdade: abra o lápis do card, preencha Usuário e Senha, \
+         deixe o protocolo em SSH e use \"Salvar e conectar\".\n\n",
+        c.protocol.label(),
+        c.endpoint()
+    )
 }
 
 fn placeholder_view(ui: &mut egui::Ui, title: &str) {

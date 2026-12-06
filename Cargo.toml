@@ -6,6 +6,8 @@ description = "JRCNEXUS Desktop - cliente multi-protocolo de acesso a equipament
 
 [dependencies]
 eframe = "0.32"
+russh = "0.62"
+tokio = { version = "1", features = ["rt", "net", "io-util", "time", "macros", "sync"] }
 
 [profile.release]
 opt-level = 2
