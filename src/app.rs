@@ -1,5 +1,5 @@
 // UI principal do JRCNEXUS Desktop.
-// Telas: Conexões (grade de equipamentos) e Terminal (sessão). Sem conta/login.
+// Telas: Conexões (grade de equipamentos) e Terminal (sessão digitável). Sem conta/login.
 
 use eframe::egui::{self, Color32, RichText, Sense};
 
@@ -33,6 +33,11 @@ impl Nav {
     }
 }
 
+enum GIcon {
+    Grid,
+    Folder,
+}
+
 pub struct JrcNexusApp {
     connections: Vec<Connection>,
     nav: Nav,
@@ -41,6 +46,9 @@ pub struct JrcNexusApp {
     search: String,
     open: Option<usize>, // conexão aberta na tela de terminal
     server_mode: bool,   // false = Local
+    term_lines: Vec<String>,
+    term_input: String,
+    focus_term: bool,
 }
 
 impl JrcNexusApp {
@@ -54,6 +62,9 @@ impl JrcNexusApp {
             search: String::new(),
             open: None,
             server_mode: false,
+            term_lines: Vec::new(),
+            term_input: String::new(),
+            focus_term: false,
         }
     }
 
@@ -76,6 +87,14 @@ impl JrcNexusApp {
             }
         }
         true
+    }
+
+    fn open_session(&mut self, idx: usize) {
+        let c = self.connections[idx].clone();
+        self.open = Some(idx);
+        self.term_lines = banner_lines(&c);
+        self.term_input.clear();
+        self.focus_term = true;
     }
 
     fn remove_connection(&mut self, idx: usize) {
@@ -122,17 +141,25 @@ fn top_bar(app: &mut JrcNexusApp, ctx: &egui::Context) {
                 ui.label(RichText::new("JRCNEXUS").size(18.0).strong().color(Palette::TEXT));
                 ui.label(RichText::new("DESKTOP").size(18.0).color(Palette::ACCENT).strong());
 
-                // Centro: alternador Local / Servidor
+                // Centro: alternador Local / Servidor em pílula
                 ui.add_space(28.0);
-                if ui.selectable_label(!app.server_mode, "  Local  ").clicked() {
-                    app.server_mode = false;
-                }
-                if ui.selectable_label(app.server_mode, "  Servidor  ").clicked() {
-                    app.server_mode = true;
-                }
+                egui::Frame::new()
+                    .fill(Palette::CARD)
+                    .corner_radius(egui::CornerRadius::same(16))
+                    .inner_margin(egui::Margin::symmetric(4, 3))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if ui.selectable_label(!app.server_mode, "  Local  ").clicked() {
+                                app.server_mode = false;
+                            }
+                            if ui.selectable_label(app.server_mode, "  Servidor  ").clicked() {
+                                app.server_mode = true;
+                            }
+                        });
+                    });
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.button(RichText::new("Configurações").color(Palette::MUTED))
+                    ui.button(RichText::new("Configurações  ▾").color(Palette::MUTED))
                         .on_hover_cursor(egui::CursorIcon::PointingHand);
                 });
             });
@@ -177,11 +204,11 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.heading(RichText::new("Conexões").size(26.0).strong());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.button(RichText::new("Serial").color(Palette::TEXT))
+            ui.add(egui::Button::new(RichText::new("Serial").color(Palette::TEXT)))
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             ui.add(egui::Button::new(RichText::new("+ Nova conexão").color(Color32::WHITE)).fill(Palette::ACCENT))
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
-            ui.button(RichText::new("Selecionar").color(Palette::MUTED))
+            ui.add(egui::Button::new(RichText::new("Selecionar").color(Palette::MUTED)))
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
         });
     });
@@ -230,10 +257,10 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
     ui.add_space(6.0);
     let putty_count = app.connections.iter().filter(|c| c.putty).count();
     ui.horizontal(|ui| {
-        if group_card(ui, "Todos", &format!("{total} equipamentos"), !app.only_putty) {
+        if group_card(ui, GIcon::Grid, "Todos", &format!("{total} equipamentos"), !app.only_putty) {
             app.only_putty = false;
         }
-        if group_card(ui, "PuTTY", &format!("{putty_count} equipamentos"), app.only_putty) {
+        if group_card(ui, GIcon::Folder, "PuTTY", &format!("{putty_count} equipamentos"), app.only_putty) {
             app.only_putty = true;
         }
     });
@@ -249,11 +276,11 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
     let mut to_open: Option<usize> = None;
     let mut to_delete: Option<usize> = None;
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        let card_w = 288.0;
+        let card_w = 300.0;
         ui.horizontal_wrapped(|ui| {
             for &i in &filtered {
                 let c = app.connections[i].clone();
-                let out = ui.allocate_ui(egui::vec2(card_w, 78.0), |ui| {
+                let out = ui.allocate_ui(egui::vec2(card_w, 80.0), |ui| {
                     let inner = theme::card().show(ui, |ui| {
                         ui.set_min_width(card_w - 24.0);
                         ui.set_max_width(card_w - 24.0);
@@ -280,28 +307,19 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
                                             Palette::AMBER,
                                             Color32::from_rgb(0x2a, 0x22, 0x10),
                                         ),
-                                        _ => theme::badge(
-                                            ui,
-                                            c.protocol.label(),
-                                            Palette::ACCENT,
-                                            Color32::from_rgb(0x1b, 0x1a, 0x33),
-                                        ),
+                                        _ => theme::badge(ui, c.protocol.label(), Palette::ACCENT, Palette::ACCENT_DARK),
                                     }
                                     if c.putty {
                                         theme::badge(ui, "PuTTY", Palette::MUTED, Palette::BG);
                                     }
                                 });
                             });
-                            // botão remover (canto superior direito)
+                            // ações: editar / excluir (canto superior direito)
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-                                if ui
-                                    .add(egui::Button::new(RichText::new("×").size(16.0).color(Palette::MUTED)).frame(false))
-                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                    .on_hover_text("Remover")
-                                    .clicked()
-                                {
+                                if action_icon(ui, icon_trash).on_hover_text("Remover").clicked() {
                                     del = true;
                                 }
+                                action_icon(ui, icon_pencil).on_hover_text("Editar (em breve)");
                             });
                         });
                         del
@@ -333,24 +351,32 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
     if let Some(i) = to_delete {
         app.remove_connection(i);
     } else if let Some(i) = to_open {
-        app.open = Some(i);
+        app.open_session(i);
     }
 }
 
-fn group_card(ui: &mut egui::Ui, title: &str, subtitle: &str, selected: bool) -> bool {
+fn group_card(ui: &mut egui::Ui, icon: GIcon, title: &str, subtitle: &str, selected: bool) -> bool {
     let border = if selected { Palette::ACCENT } else { Palette::BORDER };
-    let out = ui.allocate_ui(egui::vec2(190.0, 52.0), |ui| {
+    let out = ui.allocate_ui(egui::vec2(200.0, 56.0), |ui| {
         egui::Frame::new()
             .fill(Palette::CARD)
             .stroke(egui::Stroke::new(1.0, border))
             .corner_radius(egui::CornerRadius::same(10))
             .inner_margin(egui::Margin::same(12))
             .show(ui, |ui| {
-                ui.set_min_width(166.0);
-                ui.set_max_width(166.0);
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(title).strong().size(13.0).color(Palette::TEXT));
-                    ui.label(RichText::new(subtitle).size(11.0).color(Palette::MUTED));
+                ui.set_min_width(176.0);
+                ui.set_max_width(176.0);
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), Sense::hover());
+                    match icon {
+                        GIcon::Grid => icon_grid(ui.painter(), r, Palette::ACCENT),
+                        GIcon::Folder => icon_folder(ui.painter(), r, Palette::ACCENT),
+                    }
+                    ui.add_space(4.0);
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(title).strong().size(13.0).color(Palette::TEXT));
+                        ui.label(RichText::new(subtitle).size(11.0).color(Palette::MUTED));
+                    });
                 });
             });
     });
@@ -363,6 +389,7 @@ fn group_card(ui: &mut egui::Ui, title: &str, subtitle: &str, selected: bool) ->
 
 fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
     let c = app.connections[idx].clone();
+    let prompt = format!("root@{}:~# ", c.name.to_lowercase().replace(' ', "-"));
 
     // Barra da sessão
     theme::panel().show(ui, |ui| {
@@ -371,7 +398,7 @@ fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
             ui.label(RichText::new("Conectada").color(Palette::GREEN).size(13.0));
             ui.add_space(12.0);
             ui.label(RichText::new(&c.name).strong().size(16.0));
-            theme::badge(ui, c.protocol.label(), Palette::ACCENT, Color32::from_rgb(0x1b, 0x1a, 0x33));
+            theme::badge(ui, c.protocol.label(), Palette::ACCENT, Palette::ACCENT_DARK);
             ui.label(RichText::new(c.endpoint()).monospace().size(12.0).color(Palette::MUTED));
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -392,36 +419,63 @@ fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
 
     ui.add_space(10.0);
 
-    // Área do terminal (mock navegável; SSH/telnet/serial reais entram na próxima camada)
+    // Área do terminal — digitável (eco local; canal SSH/telnet/serial real entra na próxima camada)
+    let mut submitted = false;
     egui::Frame::new()
-        .fill(Palette::BG)
+        .fill(Color32::from_rgb(0x07, 0x0a, 0x10))
         .stroke(egui::Stroke::new(1.0, Palette::BORDER))
         .corner_radius(egui::CornerRadius::same(10))
         .inner_margin(egui::Margin::same(14))
         .show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                ui.label(RichText::new(banner(&c)).monospace().size(13.0).color(Palette::TEXT));
-            });
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    for line in &app.term_lines {
+                        ui.label(RichText::new(line).monospace().size(13.0).color(Palette::TEXT));
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&prompt).monospace().size(13.0).color(Palette::GREEN));
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(&mut app.term_input)
+                                .frame(false)
+                                .desired_width(f32::INFINITY)
+                                .font(egui::TextStyle::Monospace)
+                                .id_salt("terminal_input"),
+                        );
+                        if app.focus_term {
+                            resp.request_focus();
+                            app.focus_term = false;
+                        }
+                        if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            let cmd = app.term_input.trim_end().to_string();
+                            app.term_lines.push(format!("{prompt}{cmd}"));
+                            app.term_input.clear();
+                            submitted = true;
+                        }
+                    });
+                });
         });
+
+    if submitted {
+        app.focus_term = true; // mantém o cursor no terminal
+    }
 }
 
-fn banner(c: &Connection) -> String {
-    format!(
-        "Trying {host}...\n\
-         Connected to {host}.\n\
-         \n\
-         Welcome to JRCNEXUS Desktop ({proto})\n\
-         * Sessão: {name}  {endpoint}\n\
-         \n\
-         [ Protótipo navegável — o canal {proto} real entra na próxima camada ]\n\
-         \n\
-         root@{name_lower}:~# ",
-        host = c.host,
-        proto = c.protocol.label(),
-        name = c.name,
-        endpoint = c.endpoint(),
-        name_lower = c.name.to_lowercase().replace(' ', "-"),
-    )
+fn banner_lines(c: &Connection) -> Vec<String> {
+    vec![
+        format!("Trying {}...", c.host),
+        format!("Connected to {}.", c.host),
+        String::new(),
+        format!("Welcome to JRCNEXUS Desktop ({})", c.protocol.label()),
+        format!("* Sessão: {}  {}", c.name, c.endpoint()),
+        String::new(),
+        format!(
+            "[ Protótipo navegável — o canal {} real entra na próxima camada; por ora o terminal faz eco local ]",
+            c.protocol.label()
+        ),
+        String::new(),
+    ]
 }
 
 fn placeholder_view(ui: &mut egui::Ui, title: &str) {
@@ -441,4 +495,72 @@ fn placeholder_view(ui: &mut egui::Ui, title: &str) {
             ui.add_space(24.0);
         });
     });
+}
+
+// ---- Ícones desenhados (sem depender de fontes/emoji) ----
+
+fn action_icon(ui: &mut egui::Ui, draw: impl Fn(&egui::Painter, egui::Rect, Color32)) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::click());
+    let c = if resp.hovered() { Palette::ACCENT } else { Palette::DIM };
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    draw(ui.painter(), rect, c);
+    resp
+}
+
+fn icon_pencil(p: &egui::Painter, rect: egui::Rect, c: Color32) {
+    let r = rect.shrink(4.0);
+    let s = egui::Stroke::new(1.6, c);
+    let bl = egui::pos2(r.left(), r.bottom());
+    let tr = egui::pos2(r.right(), r.top());
+    p.line_segment([bl, tr], s);
+    // ponta
+    p.line_segment([tr, egui::pos2(r.right() - 5.0, r.top())], s);
+    p.line_segment([tr, egui::pos2(r.right(), r.top() + 5.0)], s);
+    // base/borracha
+    p.line_segment([bl, egui::pos2(r.left() + 5.0, r.bottom())], s);
+    p.line_segment([bl, egui::pos2(r.left(), r.bottom() - 5.0)], s);
+}
+
+fn icon_trash(p: &egui::Painter, rect: egui::Rect, c: Color32) {
+    let r = rect.shrink(4.0);
+    let s = egui::Stroke::new(1.6, c);
+    let top = r.top() + 3.0;
+    p.line_segment([egui::pos2(r.left(), top), egui::pos2(r.right(), top)], s);
+    p.line_segment([egui::pos2(r.center().x - 3.0, r.top()), egui::pos2(r.center().x + 3.0, r.top())], s);
+    p.rect_stroke(
+        egui::Rect::from_min_max(egui::pos2(r.left() + 2.0, top + 2.0), egui::pos2(r.right() - 2.0, r.bottom())),
+        egui::CornerRadius::same(1),
+        s,
+        egui::StrokeKind::Inside,
+    );
+}
+
+fn icon_grid(p: &egui::Painter, rect: egui::Rect, c: Color32) {
+    let r = rect.shrink(3.0);
+    let g = 2.0;
+    let w = (r.width() - g) / 2.0;
+    let h = (r.height() - g) / 2.0;
+    for (ix, iy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+        let x = r.left() + ix as f32 * (w + g);
+        let y = r.top() + iy as f32 * (h + g);
+        p.rect_filled(egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h)), egui::CornerRadius::same(1), c);
+    }
+}
+
+fn icon_folder(p: &egui::Painter, rect: egui::Rect, c: Color32) {
+    let r = rect.shrink(3.0);
+    let s = egui::Stroke::new(1.6, c);
+    let top = r.top() + 4.0;
+    p.rect_stroke(
+        egui::Rect::from_min_max(egui::pos2(r.left(), top), egui::pos2(r.right(), r.bottom())),
+        egui::CornerRadius::same(2),
+        s,
+        egui::StrokeKind::Inside,
+    );
+    // aba
+    p.line_segment([egui::pos2(r.left(), top), egui::pos2(r.left() + 3.0, r.top())], s);
+    p.line_segment([egui::pos2(r.left() + 3.0, r.top()), egui::pos2(r.left() + 8.0, r.top())], s);
+    p.line_segment([egui::pos2(r.left() + 8.0, r.top()), egui::pos2(r.left() + 10.0, top)], s);
 }

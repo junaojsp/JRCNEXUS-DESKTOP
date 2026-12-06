@@ -12,8 +12,9 @@ impl Palette {
     pub const CARD: Color32 = Color32::from_rgb(0x15, 0x1b, 0x26);
     pub const CARD_HOVER: Color32 = Color32::from_rgb(0x1a, 0x21, 0x2e);
     pub const BORDER: Color32 = Color32::from_rgb(0x20, 0x28, 0x34);
-    pub const ACCENT: Color32 = Color32::from_rgb(0x6d, 0x6a, 0xf0); // indigo
-    pub const ACCENT_SOFT: Color32 = Color32::from_rgba_premultiplied(0x3a, 0x38, 0x80, 0xcc);
+    pub const ACCENT: Color32 = Color32::from_rgb(0x2f, 0x7c, 0xf6); // azul Nexus
+    pub const ACCENT_DARK: Color32 = Color32::from_rgb(0x12, 0x2a, 0x4d); // fundo de badge/realce
+    pub const ACCENT_SOFT: Color32 = Color32::from_rgba_premultiplied(0x1b, 0x3a, 0x66, 0xcc);
     pub const TEXT: Color32 = Color32::from_rgb(0xe6, 0xe9, 0xef);
     pub const MUTED: Color32 = Color32::from_rgb(0x8b, 0x94, 0xa7);
     pub const DIM: Color32 = Color32::from_rgb(0x5c, 0x66, 0x75);
