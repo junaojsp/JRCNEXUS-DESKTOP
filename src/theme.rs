@@ -7,7 +7,7 @@ use eframe::egui::{self, Color32, CornerRadius, Margin, Stroke};
 pub struct Palette;
 
 impl Palette {
-    pub const BG: Color32 = Color32::from_rgb(0xe8, 0xf0, 0xfb); // fundo da área de conteúdo (azul claro)
+    pub const BG: Color32 = Color32::from_rgb(0xc7, 0xda, 0xf2); // fundo da área de conteúdo (azul claro)
     pub const PANEL: Color32 = Color32::from_rgb(0xff, 0xff, 0xff); // topo
     pub const SIDEBAR: Color32 = Color32::from_rgb(0xf4, 0xf8, 0xfe); // sidebar
     pub const CARD: Color32 = Color32::from_rgb(0xff, 0xff, 0xff); // cards brancos

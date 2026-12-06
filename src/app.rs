@@ -319,7 +319,7 @@ fn draw_card(ui: &mut egui::Ui, c: &Connection, w: f32, h: f32) -> (bool, bool) 
         let inner = theme::card().show(ui, |ui| {
             ui.set_min_size(egui::vec2(w - 24.0, h - 24.0));
             let mut del = false;
-            ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 // ícone de terminal
                 egui::Frame::new()
                     .fill(Palette::ACCENT_DARK)
