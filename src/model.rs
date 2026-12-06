@@ -1,5 +1,7 @@
 // Modelo de dados do JRCNEXUS Desktop.
-// v1: dados em memória. A próxima camada adiciona persistência local (JSON em disco, sem conta).
+// Campos espelham o formulário de conexão do ManagerPro (nome, grupo, fabricante/modelo,
+// destino, usuário, autenticação, senha, chave SSH, favorito).
+// v1: dados em memória. Persistência local (criptografada) entra na próxima camada.
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Protocol {
@@ -18,27 +20,58 @@ impl Protocol {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum AuthMethod {
+    SenhaOuChave,
+    Senha,
+    Chave,
+}
+
+impl AuthMethod {
+    pub fn label(&self) -> &'static str {
+        match self {
+            AuthMethod::SenhaOuChave => "Senha ou chave avulsa",
+            AuthMethod::Senha => "Somente senha",
+            AuthMethod::Chave => "Somente chave",
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Connection {
     pub name: String,
     pub host: String,
     pub port: u16,
     pub protocol: Protocol,
-    pub putty: bool,
-    pub favorite: bool,
+    pub user: String,
+    pub password: String,
+    pub auth: AuthMethod,
+    pub ssh_key: String,
+    pub via_putty: bool, // "Acessar através de": PuTTY vs direto
     pub group: String,
+    pub fabricante: String,
+    pub modelo: String,
+    pub favorite: bool,
+    pub record: bool, // gravar sessões em arquivo
 }
 
 impl Connection {
-    pub fn new(name: &str, host: &str, port: u16, protocol: Protocol, putty: bool) -> Self {
+    pub fn new(name: &str, host: &str, port: u16, protocol: Protocol, via_putty: bool) -> Self {
         Self {
             name: name.to_string(),
             host: host.to_string(),
             port,
             protocol,
-            putty,
+            user: String::new(),
+            password: String::new(),
+            auth: AuthMethod::SenhaOuChave,
+            ssh_key: String::new(),
+            via_putty,
+            group: if via_putty { "PuTTY".to_string() } else { String::new() },
+            fabricante: String::new(),
+            modelo: String::new(),
             favorite: false,
-            group: "PuTTY".to_string(),
+            record: false,
         }
     }
 

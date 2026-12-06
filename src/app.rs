@@ -3,8 +3,88 @@
 
 use eframe::egui::{self, Color32, RichText, Sense};
 
-use crate::model::{self, Connection, Protocol};
+use crate::model::{self, AuthMethod, Connection, Protocol};
 use crate::theme::{self, Palette};
+
+/// Estado do formulário de Nova conexão / Editar conexão.
+struct ConnForm {
+    editing: Option<usize>, // None = nova conexão
+    name: String,
+    group: String,
+    fabricante: String,
+    modelo: String,
+    favorite: bool,
+    protocol: Protocol,
+    host: String,
+    port: String,
+    user: String,
+    via_putty: bool,
+    auth: AuthMethod,
+    password: String,
+    ssh_key: String,
+    record: bool,
+}
+
+impl ConnForm {
+    fn nova() -> Self {
+        Self {
+            editing: None,
+            name: String::new(),
+            group: String::new(),
+            fabricante: String::new(),
+            modelo: String::new(),
+            favorite: false,
+            protocol: Protocol::Ssh,
+            host: String::new(),
+            port: "22".to_string(),
+            user: String::new(),
+            via_putty: false,
+            auth: AuthMethod::SenhaOuChave,
+            password: String::new(),
+            ssh_key: String::new(),
+            record: false,
+        }
+    }
+
+    fn editar(idx: usize, c: &Connection) -> Self {
+        Self {
+            editing: Some(idx),
+            name: c.name.clone(),
+            group: c.group.clone(),
+            fabricante: c.fabricante.clone(),
+            modelo: c.modelo.clone(),
+            favorite: c.favorite,
+            protocol: c.protocol,
+            host: c.host.clone(),
+            port: c.port.to_string(),
+            user: c.user.clone(),
+            via_putty: c.via_putty,
+            auth: c.auth,
+            password: c.password.clone(),
+            ssh_key: c.ssh_key.clone(),
+            record: c.record,
+        }
+    }
+
+    fn to_connection(&self) -> Connection {
+        Connection {
+            name: self.name.trim().to_string(),
+            host: self.host.trim().to_string(),
+            port: self.port.trim().parse().unwrap_or(22),
+            protocol: self.protocol,
+            user: self.user.trim().to_string(),
+            password: self.password.clone(),
+            auth: self.auth,
+            ssh_key: self.ssh_key.clone(),
+            via_putty: self.via_putty,
+            group: self.group.trim().to_string(),
+            fabricante: self.fabricante.trim().to_string(),
+            modelo: self.modelo.trim().to_string(),
+            favorite: self.favorite,
+            record: self.record,
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Nav {
@@ -49,6 +129,7 @@ pub struct JrcNexusApp {
     term_lines: Vec<String>,
     term_input: String,
     focus_term: bool,
+    form: Option<ConnForm>,
 }
 
 impl JrcNexusApp {
@@ -65,6 +146,7 @@ impl JrcNexusApp {
             term_lines: Vec::new(),
             term_input: String::new(),
             focus_term: false,
+            form: None,
         }
     }
 
@@ -74,7 +156,7 @@ impl JrcNexusApp {
                 return false;
             }
         }
-        if self.only_putty && !c.putty {
+        if self.only_putty && !c.via_putty {
             return false;
         }
         if !self.search.trim().is_empty() {
@@ -127,6 +209,166 @@ impl eframe::App for JrcNexusApp {
                     }
                 }
             });
+
+        form_window(self, ctx);
+    }
+}
+
+enum FormAction {
+    Cancel,
+    Save,
+    SaveConnect,
+}
+
+fn labeled(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        ui.add_sized([100.0, 22.0], egui::Label::new(RichText::new(label).size(13.0).color(Palette::MUTED)));
+        add(ui);
+    });
+    ui.add_space(6.0);
+}
+
+fn form_window(app: &mut JrcNexusApp, ctx: &egui::Context) {
+    let mut form = match app.form.take() {
+        Some(f) => f,
+        None => return,
+    };
+    let title = if form.editing.is_some() { "Editar conexão" } else { "Nova conexão" };
+    let mut action: Option<FormAction> = None;
+
+    egui::Window::new(title)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .frame(
+            egui::Frame::new()
+                .fill(Palette::PANEL)
+                .stroke(egui::Stroke::new(1.0, Palette::BORDER))
+                .corner_radius(egui::CornerRadius::same(12))
+                .inner_margin(egui::Margin::same(18)),
+        )
+        .show(ctx, |ui| {
+            ui.set_width(660.0);
+            ui.horizontal_top(|ui| {
+                // Coluna Identificação
+                ui.vertical(|ui| {
+                    ui.set_width(300.0);
+                    ui.label(RichText::new("IDENTIFICAÇÃO").size(11.0).strong().color(Palette::MUTED));
+                    ui.add_space(8.0);
+                    labeled(ui, "Nome", |ui| {
+                        ui.add(egui::TextEdit::singleline(&mut form.name).hint_text("Ex. Roteador do POP").desired_width(170.0));
+                    });
+                    labeled(ui, "Grupo", |ui| {
+                        ui.add(egui::TextEdit::singleline(&mut form.group).hint_text("Opcional").desired_width(170.0));
+                    });
+                    labeled(ui, "Fabricante", |ui| {
+                        ui.add(egui::TextEdit::singleline(&mut form.fabricante).hint_text("Sem fabricante").desired_width(170.0));
+                    });
+                    labeled(ui, "Modelo", |ui| {
+                        ui.add(egui::TextEdit::singleline(&mut form.modelo).hint_text("Sem modelo").desired_width(170.0));
+                    });
+                    ui.add_space(2.0);
+                    ui.checkbox(&mut form.favorite, "Adicionar aos favoritos");
+                });
+
+                ui.add_space(10.0);
+                ui.separator();
+                ui.add_space(10.0);
+
+                // Coluna Protocolo
+                ui.vertical(|ui| {
+                    ui.set_width(310.0);
+                    ui.label(RichText::new("PROTOCOLO").size(11.0).strong().color(Palette::MUTED));
+                    ui.add_space(8.0);
+                    labeled(ui, "Protocolo", |ui| {
+                        egui::ComboBox::from_id_salt("f_proto")
+                            .selected_text(form.protocol.label())
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut form.protocol, Protocol::Ssh, "SSH");
+                                ui.selectable_value(&mut form.protocol, Protocol::Telnet, "TELNET");
+                                ui.selectable_value(&mut form.protocol, Protocol::Serial, "SERIAL");
+                            });
+                    });
+                    labeled(ui, "Destino", |ui| {
+                        ui.add(egui::TextEdit::singleline(&mut form.host).hint_text("IP ou hostname").desired_width(120.0));
+                        ui.add(egui::TextEdit::singleline(&mut form.port).hint_text("22").desired_width(44.0));
+                    });
+                    labeled(ui, "Usuário", |ui| {
+                        ui.add(egui::TextEdit::singleline(&mut form.user).hint_text("Usuário remoto").desired_width(170.0));
+                    });
+                    labeled(ui, "Acessar via", |ui| {
+                        egui::ComboBox::from_id_salt("f_via")
+                            .selected_text(if form.via_putty { "PuTTY" } else { "Direto deste computador" })
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut form.via_putty, false, "Direto deste computador");
+                                ui.selectable_value(&mut form.via_putty, true, "PuTTY");
+                            });
+                    });
+                    labeled(ui, "Autenticação", |ui| {
+                        egui::ComboBox::from_id_salt("f_auth")
+                            .selected_text(form.auth.label())
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut form.auth, AuthMethod::SenhaOuChave, AuthMethod::SenhaOuChave.label());
+                                ui.selectable_value(&mut form.auth, AuthMethod::Senha, AuthMethod::Senha.label());
+                                ui.selectable_value(&mut form.auth, AuthMethod::Chave, AuthMethod::Chave.label());
+                            });
+                    });
+                    labeled(ui, "Senha", |ui| {
+                        ui.add(egui::TextEdit::singleline(&mut form.password).password(true).hint_text("Opcional").desired_width(170.0));
+                    });
+                    labeled(ui, "Chave SSH", |ui| {
+                        ui.add(egui::TextEdit::singleline(&mut form.ssh_key).hint_text("Caminho da chave").desired_width(170.0));
+                    });
+                    ui.add_space(2.0);
+                    ui.checkbox(&mut form.record, "Gravar sessões desta conexão em arquivo");
+                });
+            });
+
+            ui.add_space(14.0);
+            ui.separator();
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.button("Cancelar").clicked() {
+                    action = Some(FormAction::Cancel);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add(egui::Button::new(RichText::new("Salvar conexão").color(Color32::WHITE)).fill(Palette::ACCENT))
+                        .clicked()
+                    {
+                        action = Some(FormAction::Save);
+                    }
+                    if ui.button("Salvar e conectar").clicked() {
+                        action = Some(FormAction::SaveConnect);
+                    }
+                });
+            });
+        });
+
+    let mut keep_open = true;
+    match action {
+        Some(FormAction::Cancel) => keep_open = false,
+        Some(a @ (FormAction::Save | FormAction::SaveConnect)) => {
+            let conn = form.to_connection();
+            let idx = match form.editing {
+                Some(i) if i < app.connections.len() => {
+                    app.connections[i] = conn;
+                    i
+                }
+                _ => {
+                    app.connections.push(conn);
+                    app.connections.len() - 1
+                }
+            };
+            keep_open = false;
+            if matches!(a, FormAction::SaveConnect) {
+                app.open_session(idx);
+            }
+        }
+        None => {}
+    }
+    if keep_open {
+        app.form = Some(form);
     }
 }
 
@@ -206,8 +448,13 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add(egui::Button::new(RichText::new("Serial").color(Palette::TEXT)))
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
-            ui.add(egui::Button::new(RichText::new("+ Nova conexão").color(Color32::WHITE)).fill(Palette::ACCENT))
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if ui
+                .add(egui::Button::new(RichText::new("+ Nova conexão").color(Color32::WHITE)).fill(Palette::ACCENT))
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                app.form = Some(ConnForm::nova());
+            }
             ui.add(egui::Button::new(RichText::new("Selecionar").color(Palette::MUTED)))
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
         });
@@ -255,7 +502,7 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
     // Grupos
     ui.label(RichText::new("Grupos").size(15.0).strong());
     ui.add_space(6.0);
-    let putty_count = app.connections.iter().filter(|c| c.putty).count();
+    let putty_count = app.connections.iter().filter(|c| c.via_putty).count();
     ui.horizontal(|ui| {
         if group_card(ui, GIcon::Grid, "Todos", &format!("{total} equipamentos"), !app.only_putty) {
             app.only_putty = false;
@@ -275,6 +522,7 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
     // Grade de cards (uniforme, preenchendo a linha por igual)
     let mut to_open: Option<usize> = None;
     let mut to_delete: Option<usize> = None;
+    let mut to_edit: Option<usize> = None;
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         let gap = 12.0;
         let target = 300.0;
@@ -292,9 +540,11 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 for (k, &i) in chunk.iter().enumerate() {
                     let c = app.connections[i].clone();
-                    let (del, clicked) = draw_card(ui, &c, card_w, card_h);
+                    let (del, edit, clicked) = draw_card(ui, &c, card_w, card_h);
                     if del {
                         to_delete = Some(i);
+                    } else if edit {
+                        to_edit = Some(i);
                     } else if clicked {
                         to_open = Some(i);
                     }
@@ -308,17 +558,20 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
 
     if let Some(i) = to_delete {
         app.remove_connection(i);
+    } else if let Some(i) = to_edit {
+        app.form = Some(ConnForm::editar(i, &app.connections[i]));
     } else if let Some(i) = to_open {
         app.open_session(i);
     }
 }
 
-/// Desenha um card de equipamento com tamanho fixo. Retorna (excluir, abrir).
-fn draw_card(ui: &mut egui::Ui, c: &Connection, w: f32, h: f32) -> (bool, bool) {
+/// Desenha um card de equipamento com tamanho fixo. Retorna (excluir, editar, abrir).
+fn draw_card(ui: &mut egui::Ui, c: &Connection, w: f32, h: f32) -> (bool, bool, bool) {
     let out = ui.allocate_ui(egui::vec2(w, h), |ui| {
         let inner = theme::card().show(ui, |ui| {
             ui.set_min_size(egui::vec2(w - 24.0, h - 24.0));
             let mut del = false;
+            let mut edit = false;
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 // ícone de terminal
                 egui::Frame::new()
@@ -340,7 +593,7 @@ fn draw_card(ui: &mut egui::Ui, c: &Connection, w: f32, h: f32) -> (bool, bool) 
                             }
                             _ => theme::badge(ui, c.protocol.label(), Palette::ACCENT, Palette::ACCENT_DARK),
                         }
-                        if c.putty {
+                        if c.via_putty {
                             theme::badge(ui, "PuTTY", Palette::MUTED, Color32::from_rgb(0xe8, 0xee, 0xf6));
                         }
                     });
@@ -350,15 +603,17 @@ fn draw_card(ui: &mut egui::Ui, c: &Connection, w: f32, h: f32) -> (bool, bool) 
                     if action_icon(ui, icon_trash).on_hover_text("Remover").clicked() {
                         del = true;
                     }
-                    action_icon(ui, icon_pencil).on_hover_text("Editar (em breve)");
+                    if action_icon(ui, icon_pencil).on_hover_text("Editar").clicked() {
+                        edit = true;
+                    }
                 });
             });
-            del
+            (del, edit)
         });
         inner.inner
     });
 
-    let del = out.inner;
+    let (del, edit) = out.inner;
     let resp = out.response.interact(Sense::click());
     if resp.hovered() {
         ui.painter().rect_stroke(
@@ -369,7 +624,7 @@ fn draw_card(ui: &mut egui::Ui, c: &Connection, w: f32, h: f32) -> (bool, bool) 
         );
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    (del, resp.clicked())
+    (del, edit, resp.clicked())
 }
 
 fn group_card(ui: &mut egui::Ui, icon: GIcon, title: &str, subtitle: &str, selected: bool) -> bool {
