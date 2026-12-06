@@ -279,93 +279,87 @@ fn form_window(app: &mut JrcNexusApp, ctx: &egui::Context) {
     let title = if form.editing.is_some() { "Editar conexão" } else { "Nova conexão" };
     let mut action: Option<FormAction> = None;
 
-    egui::Window::new(title)
+    let mut open = true;
+    let screen = ctx.screen_rect();
+    egui::Window::new(RichText::new(title).size(16.0).strong())
+        .open(&mut open)
         .collapsible(false)
         .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .frame(
-            egui::Frame::new()
-                .fill(Palette::PANEL)
-                .stroke(egui::Stroke::new(1.0, Palette::BORDER))
-                .corner_radius(egui::CornerRadius::same(12))
-                .inner_margin(egui::Margin::same(18)),
-        )
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(screen.center())
+        .default_width(620.0)
         .show(ctx, |ui| {
-            ui.set_width(660.0);
-            ui.horizontal_top(|ui| {
-                // Coluna Identificação
-                ui.vertical(|ui| {
-                    ui.set_width(300.0);
-                    ui.label(RichText::new("IDENTIFICAÇÃO").size(11.0).strong().color(Palette::MUTED));
-                    ui.add_space(8.0);
-                    labeled(ui, "Nome", |ui| {
-                        ui.add(egui::TextEdit::singleline(&mut form.name).hint_text("Ex. Roteador do POP").desired_width(170.0));
+            egui::ScrollArea::vertical()
+                .max_height(screen.height() * 0.6)
+                .show(ui, |ui| {
+                    ui.columns(2, |cols| {
+                        {
+                            let ui = &mut cols[0];
+                            ui.label(RichText::new("IDENTIFICAÇÃO").size(11.0).strong().color(Palette::MUTED));
+                            ui.add_space(8.0);
+                            labeled(ui, "Nome", |ui| {
+                                ui.add(egui::TextEdit::singleline(&mut form.name).hint_text("Ex. Roteador do POP").desired_width(150.0));
+                            });
+                            labeled(ui, "Grupo", |ui| {
+                                ui.add(egui::TextEdit::singleline(&mut form.group).hint_text("Opcional").desired_width(150.0));
+                            });
+                            labeled(ui, "Fabricante", |ui| {
+                                ui.add(egui::TextEdit::singleline(&mut form.fabricante).hint_text("Sem fabricante").desired_width(150.0));
+                            });
+                            labeled(ui, "Modelo", |ui| {
+                                ui.add(egui::TextEdit::singleline(&mut form.modelo).hint_text("Sem modelo").desired_width(150.0));
+                            });
+                            ui.add_space(2.0);
+                            ui.checkbox(&mut form.favorite, "Adicionar aos favoritos");
+                        }
+                        {
+                            let ui = &mut cols[1];
+                            ui.label(RichText::new("PROTOCOLO").size(11.0).strong().color(Palette::MUTED));
+                            ui.add_space(8.0);
+                            labeled(ui, "Protocolo", |ui| {
+                                egui::ComboBox::from_id_salt("f_proto")
+                                    .selected_text(form.protocol.label())
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut form.protocol, Protocol::Ssh, "SSH");
+                                        ui.selectable_value(&mut form.protocol, Protocol::Telnet, "TELNET");
+                                        ui.selectable_value(&mut form.protocol, Protocol::Serial, "SERIAL");
+                                    });
+                            });
+                            labeled(ui, "Destino", |ui| {
+                                ui.add(egui::TextEdit::singleline(&mut form.host).hint_text("IP ou hostname").desired_width(110.0));
+                                ui.add(egui::TextEdit::singleline(&mut form.port).hint_text("22").desired_width(40.0));
+                            });
+                            labeled(ui, "Usuário", |ui| {
+                                ui.add(egui::TextEdit::singleline(&mut form.user).hint_text("Usuário remoto").desired_width(150.0));
+                            });
+                            labeled(ui, "Acessar via", |ui| {
+                                egui::ComboBox::from_id_salt("f_via")
+                                    .selected_text(if form.via_putty { "PuTTY" } else { "Direto" })
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut form.via_putty, false, "Direto deste computador");
+                                        ui.selectable_value(&mut form.via_putty, true, "PuTTY");
+                                    });
+                            });
+                            labeled(ui, "Autenticação", |ui| {
+                                egui::ComboBox::from_id_salt("f_auth")
+                                    .selected_text(form.auth.label())
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut form.auth, AuthMethod::SenhaOuChave, AuthMethod::SenhaOuChave.label());
+                                        ui.selectable_value(&mut form.auth, AuthMethod::Senha, AuthMethod::Senha.label());
+                                        ui.selectable_value(&mut form.auth, AuthMethod::Chave, AuthMethod::Chave.label());
+                                    });
+                            });
+                            labeled(ui, "Senha", |ui| {
+                                ui.add(egui::TextEdit::singleline(&mut form.password).password(true).hint_text("Opcional").desired_width(150.0));
+                            });
+                            labeled(ui, "Chave SSH", |ui| {
+                                ui.add(egui::TextEdit::singleline(&mut form.ssh_key).hint_text("Caminho da chave").desired_width(150.0));
+                            });
+                            ui.add_space(2.0);
+                            ui.checkbox(&mut form.record, "Gravar sessões em arquivo");
+                        }
                     });
-                    labeled(ui, "Grupo", |ui| {
-                        ui.add(egui::TextEdit::singleline(&mut form.group).hint_text("Opcional").desired_width(170.0));
-                    });
-                    labeled(ui, "Fabricante", |ui| {
-                        ui.add(egui::TextEdit::singleline(&mut form.fabricante).hint_text("Sem fabricante").desired_width(170.0));
-                    });
-                    labeled(ui, "Modelo", |ui| {
-                        ui.add(egui::TextEdit::singleline(&mut form.modelo).hint_text("Sem modelo").desired_width(170.0));
-                    });
-                    ui.add_space(2.0);
-                    ui.checkbox(&mut form.favorite, "Adicionar aos favoritos");
                 });
-
-                ui.add_space(10.0);
-                ui.separator();
-                ui.add_space(10.0);
-
-                // Coluna Protocolo
-                ui.vertical(|ui| {
-                    ui.set_width(310.0);
-                    ui.label(RichText::new("PROTOCOLO").size(11.0).strong().color(Palette::MUTED));
-                    ui.add_space(8.0);
-                    labeled(ui, "Protocolo", |ui| {
-                        egui::ComboBox::from_id_salt("f_proto")
-                            .selected_text(form.protocol.label())
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut form.protocol, Protocol::Ssh, "SSH");
-                                ui.selectable_value(&mut form.protocol, Protocol::Telnet, "TELNET");
-                                ui.selectable_value(&mut form.protocol, Protocol::Serial, "SERIAL");
-                            });
-                    });
-                    labeled(ui, "Destino", |ui| {
-                        ui.add(egui::TextEdit::singleline(&mut form.host).hint_text("IP ou hostname").desired_width(120.0));
-                        ui.add(egui::TextEdit::singleline(&mut form.port).hint_text("22").desired_width(44.0));
-                    });
-                    labeled(ui, "Usuário", |ui| {
-                        ui.add(egui::TextEdit::singleline(&mut form.user).hint_text("Usuário remoto").desired_width(170.0));
-                    });
-                    labeled(ui, "Acessar via", |ui| {
-                        egui::ComboBox::from_id_salt("f_via")
-                            .selected_text(if form.via_putty { "PuTTY" } else { "Direto deste computador" })
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut form.via_putty, false, "Direto deste computador");
-                                ui.selectable_value(&mut form.via_putty, true, "PuTTY");
-                            });
-                    });
-                    labeled(ui, "Autenticação", |ui| {
-                        egui::ComboBox::from_id_salt("f_auth")
-                            .selected_text(form.auth.label())
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut form.auth, AuthMethod::SenhaOuChave, AuthMethod::SenhaOuChave.label());
-                                ui.selectable_value(&mut form.auth, AuthMethod::Senha, AuthMethod::Senha.label());
-                                ui.selectable_value(&mut form.auth, AuthMethod::Chave, AuthMethod::Chave.label());
-                            });
-                    });
-                    labeled(ui, "Senha", |ui| {
-                        ui.add(egui::TextEdit::singleline(&mut form.password).password(true).hint_text("Opcional").desired_width(170.0));
-                    });
-                    labeled(ui, "Chave SSH", |ui| {
-                        ui.add(egui::TextEdit::singleline(&mut form.ssh_key).hint_text("Caminho da chave").desired_width(170.0));
-                    });
-                    ui.add_space(2.0);
-                    ui.checkbox(&mut form.record, "Gravar sessões desta conexão em arquivo");
-                });
-            });
 
             ui.add_space(14.0);
             ui.separator();
@@ -387,6 +381,10 @@ fn form_window(app: &mut JrcNexusApp, ctx: &egui::Context) {
                 });
             });
         });
+
+    if !open && action.is_none() {
+        action = Some(FormAction::Cancel);
+    }
 
     let mut keep_open = true;
     match action {
@@ -617,13 +615,22 @@ fn draw_card(ui: &mut egui::Ui, c: &Connection, w: f32, h: f32) -> (bool, bool, 
             let mut edit = false;
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 // ícone de terminal
-                egui::Frame::new()
-                    .fill(Palette::ACCENT_DARK)
-                    .corner_radius(egui::CornerRadius::same(8))
-                    .inner_margin(egui::Margin::same(8))
-                    .show(ui, |ui| {
-                        ui.label(RichText::new(">_").monospace().color(Palette::ACCENT).size(16.0));
-                    });
+                {
+                    let fab = c.fabricante.trim();
+                    let (fill, txt, tcol) = if fab.is_empty() {
+                        (Palette::ACCENT_DARK, ">_".to_string(), Palette::ACCENT)
+                    } else {
+                        let (ini, col) = vendor_look(fab);
+                        (col, ini, Color32::WHITE)
+                    };
+                    egui::Frame::new()
+                        .fill(fill)
+                        .corner_radius(egui::CornerRadius::same(8))
+                        .inner_margin(egui::Margin::same(8))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(txt).monospace().strong().color(tcol).size(15.0));
+                        });
+                }
                 ui.add_space(4.0);
                 ui.vertical(|ui| {
                     ui.label(RichText::new(&c.name).strong().size(14.0).color(Palette::TEXT));
@@ -838,32 +845,83 @@ fn action_icon(ui: &mut egui::Ui, draw: impl Fn(&egui::Painter, egui::Rect, Colo
     resp
 }
 
+/// Indicador do fabricante no card: iniciais + cor (igual ao vendor_color/vendor_initials do ManagerPro).
+fn vendor_look(f: &str) -> (String, Color32) {
+    let name = f.trim();
+    let mut initials: String = name
+        .split_whitespace()
+        .take(2)
+        .filter_map(|w| w.chars().next())
+        .collect::<String>()
+        .to_uppercase();
+    if initials.chars().count() < 2 {
+        initials = name.chars().take(2).collect::<String>().to_uppercase();
+    }
+    let palette = [
+        Color32::from_rgb(0x2f, 0x7c, 0xf6),
+        Color32::from_rgb(0x16, 0xa3, 0x4a),
+        Color32::from_rgb(0xd9, 0x6a, 0x16),
+        Color32::from_rgb(0x7c, 0x3a, 0xed),
+        Color32::from_rgb(0xdc, 0x26, 0x26),
+        Color32::from_rgb(0x0d, 0x94, 0x88),
+        Color32::from_rgb(0xdb, 0x27, 0x77),
+    ];
+    let mut h: u32 = 0;
+    for b in name.bytes() {
+        h = h.wrapping_mul(131).wrapping_add(b as u32);
+    }
+    (initials, palette[(h as usize) % palette.len()])
+}
+
 fn icon_pencil(p: &egui::Painter, rect: egui::Rect, c: Color32) {
-    let r = rect.shrink(4.0);
-    let s = egui::Stroke::new(1.6, c);
-    let bl = egui::pos2(r.left(), r.bottom());
-    let tr = egui::pos2(r.right(), r.top());
-    p.line_segment([bl, tr], s);
+    // Lápis preenchido na diagonal, com a ponta embaixo-esquerda.
+    let r = rect.shrink(3.0);
+    let tip = egui::pos2(r.left(), r.bottom());
+    let end = egui::pos2(r.right(), r.top());
+    let dir = (end - tip).normalized();
+    let perp = egui::vec2(-dir.y, dir.x) * 2.3;
+    let b = tip + dir * 5.0; // base, logo após a ponta
+    let e = end - dir * 3.5; // antes da borracha
+    // corpo
+    p.add(egui::Shape::convex_polygon(
+        vec![b + perp, e + perp, e - perp, b - perp],
+        c,
+        egui::Stroke::NONE,
+    ));
     // ponta
-    p.line_segment([tr, egui::pos2(r.right() - 5.0, r.top())], s);
-    p.line_segment([tr, egui::pos2(r.right(), r.top() + 5.0)], s);
-    // base/borracha
-    p.line_segment([bl, egui::pos2(r.left() + 5.0, r.bottom())], s);
-    p.line_segment([bl, egui::pos2(r.left(), r.bottom() - 5.0)], s);
+    p.add(egui::Shape::convex_polygon(vec![tip, b + perp, b - perp], c, egui::Stroke::NONE));
+    // borracha
+    p.add(egui::Shape::convex_polygon(
+        vec![e + perp, end + perp, end - perp, e - perp],
+        c,
+        egui::Stroke::new(1.0, c),
+    ));
 }
 
 fn icon_trash(p: &egui::Painter, rect: egui::Rect, c: Color32) {
-    let r = rect.shrink(4.0);
-    let s = egui::Stroke::new(1.6, c);
-    let top = r.top() + 3.0;
-    p.line_segment([egui::pos2(r.left(), top), egui::pos2(r.right(), top)], s);
-    p.line_segment([egui::pos2(r.center().x - 3.0, r.top()), egui::pos2(r.center().x + 3.0, r.top())], s);
-    p.rect_stroke(
-        egui::Rect::from_min_max(egui::pos2(r.left() + 2.0, top + 2.0), egui::pos2(r.right() - 2.0, r.bottom())),
-        egui::CornerRadius::same(1),
-        s,
-        egui::StrokeKind::Inside,
-    );
+    // Lixeira: alça, tampa, corpo em trapézio e ranhuras.
+    let r = rect.shrink(3.0);
+    let s = egui::Stroke::new(1.5, c);
+    let cx = r.center().x;
+    let lid = r.top() + 4.0;
+    // alça
+    p.line_segment([egui::pos2(cx - 3.0, r.top() + 1.0), egui::pos2(cx + 3.0, r.top() + 1.0)], s);
+    p.line_segment([egui::pos2(cx - 3.0, r.top() + 1.0), egui::pos2(cx - 3.0, lid)], s);
+    p.line_segment([egui::pos2(cx + 3.0, r.top() + 1.0), egui::pos2(cx + 3.0, lid)], s);
+    // tampa
+    p.line_segment([egui::pos2(r.left(), lid), egui::pos2(r.right(), lid)], s);
+    // corpo (trapézio)
+    let bl = egui::pos2(r.left() + 1.5, lid);
+    let br = egui::pos2(r.right() - 1.5, lid);
+    let fbl = egui::pos2(r.left() + 3.0, r.bottom());
+    let fbr = egui::pos2(r.right() - 3.0, r.bottom());
+    p.line_segment([bl, fbl], s);
+    p.line_segment([br, fbr], s);
+    p.line_segment([fbl, fbr], s);
+    // ranhuras
+    p.line_segment([egui::pos2(cx, lid + 3.0), egui::pos2(cx, r.bottom() - 2.0)], s);
+    p.line_segment([egui::pos2(cx - 3.5, lid + 3.0), egui::pos2(cx - 4.0, r.bottom() - 2.0)], s);
+    p.line_segment([egui::pos2(cx + 3.5, lid + 3.0), egui::pos2(cx + 4.0, r.bottom() - 2.0)], s);
 }
 
 fn icon_grid(p: &egui::Painter, rect: egui::Rect, c: Color32) {

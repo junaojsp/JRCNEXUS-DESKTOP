@@ -1,9 +1,10 @@
-// Camada de SSH real do JRCNEXUS Desktop, com russh (Rust puro).
-// A conexão roda numa thread própria (runtime tokio current-thread). A UI fala com ela
-// por canais std::mpsc: entrada (teclas) vai pela tx_in; saída (bytes do servidor) volta em TermMsg.
+// Camada de SSH real do JRCNEXUS Desktop, com makiko (SSH 100% Rust puro, RustCrypto).
+// Não exige NASM/CMake no Windows. A conexão roda numa thread com runtime tokio;
+// a UI fala por canais std::mpsc: entrada (teclas) vai pela tx_in, saída volta em TermMsg.
 
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::thread;
+use std::time::Duration;
 
 pub enum TermMsg {
     Data(String),
@@ -23,20 +24,20 @@ impl SshSession {
         let (tx_in, rx_in) = channel::<Vec<u8>>();
 
         thread::spawn(move || {
-            let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+            let rt = match tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .enable_all()
+                .build()
+            {
                 Ok(rt) => rt,
                 Err(e) => {
                     let _ = tx_out.send(TermMsg::Closed(format!("Falha ao iniciar runtime: {e}")));
                     return;
                 }
             };
-            match rt.block_on(run(host, port, user, password, tx_out.clone(), rx_in)) {
-                Ok(()) => {
-                    let _ = tx_out.send(TermMsg::Closed("Sessão encerrada.".into()));
-                }
-                Err(e) => {
-                    let _ = tx_out.send(TermMsg::Closed(format!("Erro: {e}")));
-                }
+            let result = rt.block_on(run(host, port, user, password, tx_out.clone(), rx_in));
+            if let Err(e) = result {
+                let _ = tx_out.send(TermMsg::Closed(format!("Erro: {e}")));
             }
         });
 
@@ -64,21 +65,6 @@ impl SshSession {
     }
 }
 
-struct Handler;
-
-impl russh::client::Handler for Handler {
-    type Error = russh::Error;
-
-    async fn check_server_key(
-        &mut self,
-        _server_public_key: &russh::keys::ssh_key::PublicKey,
-    ) -> Result<bool, Self::Error> {
-        // Protótipo: aceita qualquer host key.
-        // TODO: validar fingerprint confiável (cofre, como o ManagerPro).
-        Ok(true)
-    }
-}
-
 async fn run(
     host: String,
     port: u16,
@@ -86,49 +72,79 @@ async fn run(
     password: String,
     tx: Sender<TermMsg>,
     rx_in: Receiver<Vec<u8>>,
-) -> Result<(), russh::Error> {
-    use russh::client;
-    use std::sync::Arc;
-
+) -> Result<(), Box<dyn std::error::Error>> {
     let _ = tx.send(TermMsg::Info(format!("Conectando a {host}:{port}...")));
-    let config = Arc::new(client::Config::default());
-    let mut session = client::connect(config, (host.as_str(), port), Handler).await?;
 
-    let auth = session.authenticate_password(user, password).await?;
-    if !auth.success() {
-        let _ = tx.send(TermMsg::Closed("Autenticação falhou (usuário/senha).".into()));
-        return Ok(());
+    let socket = tokio::net::TcpStream::connect((host.as_str(), port)).await?;
+    let config = makiko::ClientConfig::default();
+    let (client, mut client_rx, client_fut) = makiko::Client::open(socket, config)?;
+
+    // Dirige a conexão em segundo plano.
+    tokio::spawn(async move {
+        let _ = client_fut.await;
+    });
+
+    // Aceita a host key do servidor (protótipo: aceita qualquer uma).
+    tokio::spawn(async move {
+        loop {
+            match client_rx.recv().await {
+                Ok(Some(makiko::ClientEvent::ServerPubkey(_pubkey, accept))) => {
+                    accept.accept();
+                }
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => break,
+            }
+        }
+    });
+
+    // Autenticação por senha.
+    match client.auth_password(user, password).await? {
+        makiko::AuthPasswordResult::Success => {}
+        _ => {
+            let _ = tx.send(TermMsg::Closed("Autenticação falhou (usuário/senha).".into()));
+            return Ok(());
+        }
     }
     let _ = tx.send(TermMsg::Info("Autenticado. Abrindo shell...".into()));
 
-    let mut channel = session.channel_open_session().await?;
-    channel.request_pty(false, "xterm-256color", 120, 40, 0, 0, &[]).await?;
-    channel.request_shell(true).await?;
+    // Abre sessão, PTY e shell.
+    let (session, mut session_rx) = client.open_session(makiko::ChannelConfig::default()).await?;
+    let pty = makiko::PtyRequest {
+        term: "xterm".into(),
+        width: 120,
+        height: 40,
+        width_px: 0,
+        height_px: 0,
+        modes: makiko::PtyTerminalModes::new(),
+    };
+    session.request_pty(&pty)?;
+    session.shell()?;
     let _ = tx.send(TermMsg::Info("Conectado.".into()));
 
     loop {
         // Envia o que o usuário digitou desde o último ciclo.
-        while let Ok(bytes) = rx_in.try_recv() {
-            channel.data(&bytes[..]).await?;
+        while let Ok(data) = rx_in.try_recv() {
+            let _ = session.send_stdin(bytes::Bytes::from(data)).await;
         }
 
         tokio::select! {
-            msg = channel.wait() => {
-                match msg {
-                    Some(russh::ChannelMsg::Data { ref data }) => {
-                        let _ = tx.send(TermMsg::Data(strip_ansi(&String::from_utf8_lossy(data))));
+            ev = session_rx.recv() => {
+                match ev {
+                    Ok(Some(makiko::SessionEvent::StdoutData(data))) => {
+                        let _ = tx.send(TermMsg::Data(strip_ansi(&String::from_utf8_lossy(&data))));
                     }
-                    Some(russh::ChannelMsg::ExtendedData { ref data, .. }) => {
-                        let _ = tx.send(TermMsg::Data(strip_ansi(&String::from_utf8_lossy(data))));
+                    Ok(Some(makiko::SessionEvent::StderrData(data))) => {
+                        let _ = tx.send(TermMsg::Data(strip_ansi(&String::from_utf8_lossy(&data))));
                     }
-                    Some(russh::ChannelMsg::Close) | None => break,
-                    _ => {}
+                    Ok(Some(_)) => {}
+                    Ok(None) | Err(_) => break,
                 }
             }
-            _ = tokio::time::sleep(std::time::Duration::from_millis(25)) => {}
+            _ = tokio::time::sleep(Duration::from_millis(25)) => {}
         }
     }
 
+    let _ = tx.send(TermMsg::Closed("Sessão encerrada.".into()));
     Ok(())
 }
 
