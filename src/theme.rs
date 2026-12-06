@@ -6,12 +6,12 @@ use eframe::egui::{self, Color32, CornerRadius, Margin, Stroke};
 pub struct Palette;
 
 impl Palette {
-    pub const BG: Color32 = Color32::from_rgb(0x0b, 0x0e, 0x14); // fundo geral
-    pub const PANEL: Color32 = Color32::from_rgb(0x0d, 0x11, 0x17); // paineis
-    pub const SIDEBAR: Color32 = Color32::from_rgb(0x0a, 0x0d, 0x13);
-    pub const CARD: Color32 = Color32::from_rgb(0x15, 0x1b, 0x26);
-    pub const CARD_HOVER: Color32 = Color32::from_rgb(0x1a, 0x21, 0x2e);
-    pub const BORDER: Color32 = Color32::from_rgb(0x20, 0x28, 0x34);
+    pub const BG: Color32 = Color32::from_rgb(0x12, 0x17, 0x20); // fundo da área de conteúdo
+    pub const PANEL: Color32 = Color32::from_rgb(0x0e, 0x13, 0x1b); // topo/sidebar
+    pub const SIDEBAR: Color32 = Color32::from_rgb(0x0c, 0x10, 0x18);
+    pub const CARD: Color32 = Color32::from_rgb(0x1c, 0x25, 0x33); // cards mais claros que o fundo
+    pub const CARD_HOVER: Color32 = Color32::from_rgb(0x23, 0x2e, 0x40);
+    pub const BORDER: Color32 = Color32::from_rgb(0x30, 0x3d, 0x52); // borda visível
     pub const ACCENT: Color32 = Color32::from_rgb(0x2f, 0x7c, 0xf6); // azul Nexus
     pub const ACCENT_DARK: Color32 = Color32::from_rgb(0x12, 0x2a, 0x4d); // fundo de badge/realce
     pub const ACCENT_SOFT: Color32 = Color32::from_rgba_premultiplied(0x1b, 0x3a, 0x66, 0xcc);

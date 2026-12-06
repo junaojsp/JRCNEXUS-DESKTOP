@@ -272,80 +272,35 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
     ui.label(RichText::new(format!("Equipamentos  {}", filtered.len())).size(15.0).strong());
     ui.add_space(8.0);
 
-    // Grade de cards
+    // Grade de cards (uniforme, preenchendo a linha por igual)
     let mut to_open: Option<usize> = None;
     let mut to_delete: Option<usize> = None;
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        let card_w = 300.0;
-        ui.horizontal_wrapped(|ui| {
-            for &i in &filtered {
-                let c = app.connections[i].clone();
-                let out = ui.allocate_ui(egui::vec2(card_w, 80.0), |ui| {
-                    let inner = theme::card().show(ui, |ui| {
-                        ui.set_min_width(card_w - 24.0);
-                        ui.set_max_width(card_w - 24.0);
-                        let mut del = false;
-                        ui.horizontal(|ui| {
-                            // ícone de terminal
-                            egui::Frame::new()
-                                .fill(Palette::BG)
-                                .corner_radius(egui::CornerRadius::same(8))
-                                .inner_margin(egui::Margin::same(8))
-                                .show(ui, |ui| {
-                                    ui.label(RichText::new(">_").monospace().color(Palette::ACCENT).size(16.0));
-                                });
-                            ui.add_space(4.0);
-                            ui.vertical(|ui| {
-                                ui.label(RichText::new(&c.name).strong().size(14.0).color(Palette::TEXT));
-                                ui.label(RichText::new(c.endpoint()).monospace().size(12.0).color(Palette::MUTED));
-                                ui.add_space(2.0);
-                                ui.horizontal(|ui| {
-                                    match c.protocol {
-                                        Protocol::Telnet => theme::badge(
-                                            ui,
-                                            "TELNET",
-                                            Palette::AMBER,
-                                            Color32::from_rgb(0x2a, 0x22, 0x10),
-                                        ),
-                                        _ => theme::badge(ui, c.protocol.label(), Palette::ACCENT, Palette::ACCENT_DARK),
-                                    }
-                                    if c.putty {
-                                        theme::badge(ui, "PuTTY", Palette::MUTED, Palette::BG);
-                                    }
-                                });
-                            });
-                            // ações: editar / excluir (canto superior direito)
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-                                if action_icon(ui, icon_trash).on_hover_text("Remover").clicked() {
-                                    del = true;
-                                }
-                                action_icon(ui, icon_pencil).on_hover_text("Editar (em breve)");
-                            });
-                        });
-                        del
-                    });
-                    inner.inner
-                });
+        let gap = 12.0;
+        let target = 300.0;
+        let avail = ui.available_width();
+        let cols = (((avail + gap) / (target + gap)).floor() as usize).max(1);
+        let card_w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+        let card_h = 86.0;
 
-                let del = out.inner;
-                let resp = out.response.interact(Sense::click());
-                if resp.hovered() {
-                    ui.painter().rect_stroke(
-                        resp.rect,
-                        egui::CornerRadius::same(10),
-                        egui::Stroke::new(1.5, Palette::ACCENT),
-                        egui::StrokeKind::Inside,
-                    );
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        for chunk in filtered.chunks(cols) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                for (k, &i) in chunk.iter().enumerate() {
+                    let c = app.connections[i].clone();
+                    let (del, clicked) = draw_card(ui, &c, card_w, card_h);
+                    if del {
+                        to_delete = Some(i);
+                    } else if clicked {
+                        to_open = Some(i);
+                    }
+                    if k + 1 < chunk.len() {
+                        ui.add_space(gap);
+                    }
                 }
-
-                if del {
-                    to_delete = Some(i);
-                } else if resp.clicked() {
-                    to_open = Some(i);
-                }
-            }
-        });
+            });
+            ui.add_space(gap);
+        }
     });
 
     if let Some(i) = to_delete {
@@ -353,6 +308,65 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
     } else if let Some(i) = to_open {
         app.open_session(i);
     }
+}
+
+/// Desenha um card de equipamento com tamanho fixo. Retorna (excluir, abrir).
+fn draw_card(ui: &mut egui::Ui, c: &Connection, w: f32, h: f32) -> (bool, bool) {
+    let out = ui.allocate_ui(egui::vec2(w, h), |ui| {
+        let inner = theme::card().show(ui, |ui| {
+            ui.set_min_size(egui::vec2(w - 24.0, h - 24.0));
+            let mut del = false;
+            ui.horizontal(|ui| {
+                // ícone de terminal
+                egui::Frame::new()
+                    .fill(Palette::BG)
+                    .corner_radius(egui::CornerRadius::same(8))
+                    .inner_margin(egui::Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(">_").monospace().color(Palette::ACCENT).size(16.0));
+                    });
+                ui.add_space(4.0);
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(&c.name).strong().size(14.0).color(Palette::TEXT));
+                    ui.label(RichText::new(c.endpoint()).monospace().size(12.0).color(Palette::MUTED));
+                    ui.add_space(2.0);
+                    ui.horizontal(|ui| {
+                        match c.protocol {
+                            Protocol::Telnet => {
+                                theme::badge(ui, "TELNET", Palette::AMBER, Color32::from_rgb(0x2a, 0x22, 0x10))
+                            }
+                            _ => theme::badge(ui, c.protocol.label(), Palette::ACCENT, Palette::ACCENT_DARK),
+                        }
+                        if c.putty {
+                            theme::badge(ui, "PuTTY", Palette::MUTED, Palette::BG);
+                        }
+                    });
+                });
+                // ações: editar / excluir (canto superior direito)
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+                    if action_icon(ui, icon_trash).on_hover_text("Remover").clicked() {
+                        del = true;
+                    }
+                    action_icon(ui, icon_pencil).on_hover_text("Editar (em breve)");
+                });
+            });
+            del
+        });
+        inner.inner
+    });
+
+    let del = out.inner;
+    let resp = out.response.interact(Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_stroke(
+            resp.rect,
+            egui::CornerRadius::same(10),
+            egui::Stroke::new(1.5, Palette::ACCENT),
+            egui::StrokeKind::Inside,
+        );
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    (del, resp.clicked())
 }
 
 fn group_card(ui: &mut egui::Ui, icon: GIcon, title: &str, subtitle: &str, selected: bool) -> bool {
