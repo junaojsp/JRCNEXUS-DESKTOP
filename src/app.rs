@@ -144,7 +144,7 @@ fn top_bar(app: &mut JrcNexusApp, ctx: &egui::Context) {
                 // Centro: alternador Local / Servidor em pílula
                 ui.add_space(28.0);
                 egui::Frame::new()
-                    .fill(Palette::CARD)
+                    .fill(Palette::ACCENT_DARK)
                     .corner_radius(egui::CornerRadius::same(16))
                     .inner_margin(egui::Margin::symmetric(4, 3))
                     .show(ui, |ui| {
@@ -283,7 +283,11 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
         let card_w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).floor();
         let card_h = 86.0;
 
-        for chunk in filtered.chunks(cols) {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for (ri, chunk) in filtered.chunks(cols).enumerate() {
+            if ri > 0 {
+                ui.add_space(gap);
+            }
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 for (k, &i) in chunk.iter().enumerate() {
@@ -299,7 +303,6 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
                     }
                 }
             });
-            ui.add_space(gap);
         }
     });
 
@@ -319,7 +322,7 @@ fn draw_card(ui: &mut egui::Ui, c: &Connection, w: f32, h: f32) -> (bool, bool) 
             ui.horizontal(|ui| {
                 // ícone de terminal
                 egui::Frame::new()
-                    .fill(Palette::BG)
+                    .fill(Palette::ACCENT_DARK)
                     .corner_radius(egui::CornerRadius::same(8))
                     .inner_margin(egui::Margin::same(8))
                     .show(ui, |ui| {
@@ -333,12 +336,12 @@ fn draw_card(ui: &mut egui::Ui, c: &Connection, w: f32, h: f32) -> (bool, bool) 
                     ui.horizontal(|ui| {
                         match c.protocol {
                             Protocol::Telnet => {
-                                theme::badge(ui, "TELNET", Palette::AMBER, Color32::from_rgb(0x2a, 0x22, 0x10))
+                                theme::badge(ui, "TELNET", Palette::AMBER, Color32::from_rgb(0xfb, 0xf0, 0xd5))
                             }
                             _ => theme::badge(ui, c.protocol.label(), Palette::ACCENT, Palette::ACCENT_DARK),
                         }
                         if c.putty {
-                            theme::badge(ui, "PuTTY", Palette::MUTED, Palette::BG);
+                            theme::badge(ui, "PuTTY", Palette::MUTED, Color32::from_rgb(0xe8, 0xee, 0xf6));
                         }
                     });
                 });
@@ -436,7 +439,7 @@ fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
     // Área do terminal — digitável (eco local; canal SSH/telnet/serial real entra na próxima camada)
     let mut submitted = false;
     egui::Frame::new()
-        .fill(Color32::from_rgb(0x07, 0x0a, 0x10))
+        .fill(Palette::TERM_BG)
         .stroke(egui::Stroke::new(1.0, Palette::BORDER))
         .corner_radius(egui::CornerRadius::same(10))
         .inner_margin(egui::Margin::same(14))
@@ -446,15 +449,16 @@ fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
                     for line in &app.term_lines {
-                        ui.label(RichText::new(line).monospace().size(13.0).color(Palette::TEXT));
+                        ui.label(RichText::new(line).monospace().size(13.0).color(Palette::TERM_FG));
                     }
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(&prompt).monospace().size(13.0).color(Palette::GREEN));
+                        ui.label(RichText::new(&prompt).monospace().size(13.0).color(Palette::TERM_PROMPT));
                         let resp = ui.add(
                             egui::TextEdit::singleline(&mut app.term_input)
                                 .frame(false)
                                 .desired_width(f32::INFINITY)
                                 .font(egui::TextStyle::Monospace)
+                                .text_color(Palette::TERM_FG)
                                 .id_salt("terminal_input"),
                         );
                         if app.focus_term {

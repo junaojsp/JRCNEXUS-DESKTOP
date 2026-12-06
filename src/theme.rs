@@ -1,33 +1,38 @@
-// Tema escuro do JRCNEXUS Desktop, no mesmo espírito visual do ManagerPro:
-// fundo quase preto com viés azul, acento indigo, cantos arredondados e badges.
+// Tema claro (azul Nexus) do JRCNEXUS Desktop.
+// Fundo azul claro, cards brancos com borda, acento azul. O terminal segue escuro
+// (melhor leitura), com cor de texto própria.
 
 use eframe::egui::{self, Color32, CornerRadius, Margin, Stroke};
 
 pub struct Palette;
 
 impl Palette {
-    pub const BG: Color32 = Color32::from_rgb(0x12, 0x17, 0x20); // fundo da área de conteúdo
-    pub const PANEL: Color32 = Color32::from_rgb(0x0e, 0x13, 0x1b); // topo/sidebar
-    pub const SIDEBAR: Color32 = Color32::from_rgb(0x0c, 0x10, 0x18);
-    pub const CARD: Color32 = Color32::from_rgb(0x1c, 0x25, 0x33); // cards mais claros que o fundo
-    pub const CARD_HOVER: Color32 = Color32::from_rgb(0x23, 0x2e, 0x40);
-    pub const BORDER: Color32 = Color32::from_rgb(0x30, 0x3d, 0x52); // borda visível
+    pub const BG: Color32 = Color32::from_rgb(0xe8, 0xf0, 0xfb); // fundo da área de conteúdo (azul claro)
+    pub const PANEL: Color32 = Color32::from_rgb(0xff, 0xff, 0xff); // topo
+    pub const SIDEBAR: Color32 = Color32::from_rgb(0xf4, 0xf8, 0xfe); // sidebar
+    pub const CARD: Color32 = Color32::from_rgb(0xff, 0xff, 0xff); // cards brancos
+    pub const CARD_HOVER: Color32 = Color32::from_rgb(0xee, 0xf5, 0xff);
+    pub const BORDER: Color32 = Color32::from_rgb(0xcc, 0xdc, 0xef);
     pub const ACCENT: Color32 = Color32::from_rgb(0x2f, 0x7c, 0xf6); // azul Nexus
-    pub const ACCENT_DARK: Color32 = Color32::from_rgb(0x12, 0x2a, 0x4d); // fundo de badge/realce
-    pub const ACCENT_SOFT: Color32 = Color32::from_rgba_premultiplied(0x1b, 0x3a, 0x66, 0xcc);
-    pub const TEXT: Color32 = Color32::from_rgb(0xe6, 0xe9, 0xef);
-    pub const MUTED: Color32 = Color32::from_rgb(0x8b, 0x94, 0xa7);
-    pub const DIM: Color32 = Color32::from_rgb(0x5c, 0x66, 0x75);
-    pub const GREEN: Color32 = Color32::from_rgb(0x3f, 0xb9, 0x50);
-    pub const AMBER: Color32 = Color32::from_rgb(0xd2, 0x9a, 0x2a);
+    pub const ACCENT_DARK: Color32 = Color32::from_rgb(0xdc, 0xe9, 0xfd); // fundo claro de badge/chip
+    pub const ACCENT_SOFT: Color32 = Color32::from_rgb(0xd7, 0xe6, 0xff); // realce de seleção
+    pub const TEXT: Color32 = Color32::from_rgb(0x15, 0x23, 0x3a); // texto principal (navy)
+    pub const MUTED: Color32 = Color32::from_rgb(0x5c, 0x6b, 0x85);
+    pub const DIM: Color32 = Color32::from_rgb(0x9a, 0xa8, 0xbe);
+    pub const GREEN: Color32 = Color32::from_rgb(0x1f, 0x9d, 0x57);
+    pub const AMBER: Color32 = Color32::from_rgb(0xb7, 0x79, 0x1f);
+    // Terminal (segue escuro)
+    pub const TERM_BG: Color32 = Color32::from_rgb(0x0b, 0x0f, 0x17);
+    pub const TERM_FG: Color32 = Color32::from_rgb(0xd8, 0xe2, 0xf0);
+    pub const TERM_PROMPT: Color32 = Color32::from_rgb(0x4a, 0xd0, 0x8a);
 }
 
 pub fn apply(ctx: &egui::Context) {
-    let mut v = egui::Visuals::dark();
+    let mut v = egui::Visuals::light();
     v.panel_fill = Palette::PANEL;
     v.window_fill = Palette::PANEL;
     v.faint_bg_color = Palette::CARD;
-    v.extreme_bg_color = Palette::BG;
+    v.extreme_bg_color = Color32::WHITE;
     v.override_text_color = Some(Palette::TEXT);
 
     v.widgets.noninteractive.bg_fill = Palette::PANEL;
@@ -56,7 +61,7 @@ pub fn apply(ctx: &egui::Context) {
     ctx.set_style(style);
 }
 
-/// Frame de card padrao.
+/// Frame de card padrão.
 pub fn card() -> egui::Frame {
     egui::Frame::new()
         .fill(Palette::CARD)
@@ -65,7 +70,7 @@ pub fn card() -> egui::Frame {
         .inner_margin(Margin::same(12))
 }
 
-/// Frame de painel/area.
+/// Frame de painel/área.
 pub fn panel() -> egui::Frame {
     egui::Frame::new()
         .fill(Palette::PANEL)
