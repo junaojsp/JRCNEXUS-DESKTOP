@@ -7,7 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 pub enum TermMsg {
-    Data(String),
+    Data(Vec<u8>),
     Info(String),
     Closed(String),
 }
@@ -112,7 +112,7 @@ async fn run(
     let pty = makiko::PtyRequest {
         term: "xterm".into(),
         width: 120,
-        height: 40,
+        height: 34,
         width_px: 0,
         height_px: 0,
         modes: makiko::PtyTerminalModes::new(),
@@ -131,10 +131,10 @@ async fn run(
             ev = session_rx.recv() => {
                 match ev {
                     Ok(Some(makiko::SessionEvent::StdoutData(data))) => {
-                        let _ = tx.send(TermMsg::Data(strip_ansi(&String::from_utf8_lossy(&data))));
+                        let _ = tx.send(TermMsg::Data(data.to_vec()));
                     }
                     Ok(Some(makiko::SessionEvent::StderrData(data))) => {
-                        let _ = tx.send(TermMsg::Data(strip_ansi(&String::from_utf8_lossy(&data))));
+                        let _ = tx.send(TermMsg::Data(data.to_vec()));
                     }
                     Ok(Some(_)) => {}
                     Ok(None) | Err(_) => break,
@@ -146,40 +146,4 @@ async fn run(
 
     let _ = tx.send(TermMsg::Closed("Sessão encerrada.".into()));
     Ok(())
-}
-
-/// Remove sequências ANSI (cores, cursor) para exibição em texto simples.
-fn strip_ansi(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut chars = s.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\u{1b}' => match chars.peek().copied() {
-                Some('[') => {
-                    chars.next();
-                    while let Some(&c2) = chars.peek() {
-                        chars.next();
-                        if ('@'..='~').contains(&c2) {
-                            break;
-                        }
-                    }
-                }
-                Some(']') => {
-                    chars.next();
-                    while let Some(&c2) = chars.peek() {
-                        chars.next();
-                        if c2 == '\u{07}' {
-                            break;
-                        }
-                    }
-                }
-                _ => {
-                    chars.next();
-                }
-            },
-            '\r' => {}
-            other => out.push(other),
-        }
-    }
-    out
 }

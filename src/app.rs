@@ -5,6 +5,7 @@ use eframe::egui::{self, Color32, RichText, Sense};
 
 use crate::model::{self, AuthMethod, Connection, Protocol};
 use crate::ssh::{SshSession, TermMsg};
+use crate::term::Term;
 use crate::theme::{self, Palette};
 
 /// Estado do formulário de Nova conexão / Editar conexão.
@@ -127,12 +128,13 @@ pub struct JrcNexusApp {
     search: String,
     open: Option<usize>, // conexão aberta na tela de terminal
     server_mode: bool,   // false = Local
-    term_buf: String,
-    term_input: String,
-    focus_term: bool,
+    term: Term,
     ssh: Option<SshSession>,
     form: Option<ConnForm>,
 }
+
+const TERM_COLS: usize = 120;
+const TERM_ROWS: usize = 34;
 
 impl JrcNexusApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -145,9 +147,7 @@ impl JrcNexusApp {
             search: String::new(),
             open: None,
             server_mode: false,
-            term_buf: String::new(),
-            term_input: String::new(),
-            focus_term: false,
+            term: Term::new(TERM_COLS, TERM_ROWS),
             ssh: None,
             form: None,
         }
@@ -177,13 +177,11 @@ impl JrcNexusApp {
     fn open_session(&mut self, idx: usize) {
         let c = self.connections[idx].clone();
         self.open = Some(idx);
-        self.term_input.clear();
-        self.focus_term = true;
         self.ssh = None;
+        self.term = Term::new(TERM_COLS, TERM_ROWS);
 
         if c.protocol == Protocol::Ssh && !c.user.trim().is_empty() {
-            // Conexão SSH real via russh.
-            self.term_buf = String::new();
+            // Conexão SSH real via makiko.
             self.ssh = Some(SshSession::connect(
                 c.host.clone(),
                 c.port,
@@ -191,29 +189,24 @@ impl JrcNexusApp {
                 c.password.clone(),
             ));
         } else {
-            // Sem credencial (ou Telnet/Serial): modo eco local do protótipo.
-            self.term_buf = banner_echo(&c);
+            // Sem credencial (ou Telnet/Serial): modo eco local.
+            self.term.feed_str(&banner_echo(&c));
         }
     }
 
     fn close_session(&mut self) {
         self.open = None;
         self.ssh = None; // encerra a thread SSH
-        self.term_buf.clear();
-        self.term_input.clear();
+        self.term = Term::new(TERM_COLS, TERM_ROWS);
     }
 
     fn drain_ssh(&mut self, ctx: &egui::Context) {
         let msgs = self.ssh.as_mut().map(|s| s.drain()).unwrap_or_default();
         for m in msgs {
             match m {
-                TermMsg::Data(d) => self.term_buf.push_str(&d),
-                TermMsg::Info(i) => {
-                    self.term_buf.push_str(&format!("[ {i} ]\n"));
-                }
-                TermMsg::Closed(c) => {
-                    self.term_buf.push_str(&format!("\n[ {c} ]\n"));
-                }
+                TermMsg::Data(d) => self.term.feed(&d),
+                TermMsg::Info(i) => self.term.feed_str(&format!("[ {i} ]\r\n")),
+                TermMsg::Closed(c) => self.term.feed_str(&format!("\r\n[ {c} ]\r\n")),
             }
         }
         if self.ssh.is_some() {
@@ -753,8 +746,42 @@ fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
 
     ui.add_space(10.0);
 
-    // Área do terminal
-    let mut submit: Option<String> = None;
+    // Captura de teclado crua (estilo PuTTY), só quando não há formulário aberto.
+    if app.form.is_none() {
+        let mut keys: Vec<u8> = Vec::new();
+        ui.input(|i| {
+            for ev in &i.events {
+                match ev {
+                    egui::Event::Text(t) => keys.extend_from_slice(t.as_bytes()),
+                    egui::Event::Paste(t) => keys.extend_from_slice(t.as_bytes()),
+                    egui::Event::Key { key, pressed: true, modifiers, .. } => {
+                        if let Some(b) = key_to_bytes(*key, modifiers) {
+                            keys.extend_from_slice(&b);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        });
+        if !keys.is_empty() {
+            if let Some(s) = &app.ssh {
+                s.send_input(&keys);
+            } else {
+                // Eco local: mostra o que foi digitado.
+                let mut echo = Vec::with_capacity(keys.len() + 8);
+                for b in &keys {
+                    if *b == b'\r' {
+                        echo.extend_from_slice(b"\r\n");
+                    } else {
+                        echo.push(*b);
+                    }
+                }
+                app.term.feed(&echo);
+            }
+        }
+    }
+
+    // Área do terminal — desenha a grade de tela do emulador.
     egui::Frame::new()
         .fill(Palette::TERM_BG)
         .stroke(egui::Stroke::new(1.0, Palette::BORDER))
@@ -765,43 +792,39 @@ fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
                 .auto_shrink([false, false])
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
-                    ui.label(RichText::new(&app.term_buf).monospace().size(13.0).color(Palette::TERM_FG));
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("»").monospace().size(13.0).color(Palette::TERM_PROMPT));
-                        let resp = ui.add(
-                            egui::TextEdit::singleline(&mut app.term_input)
-                                .frame(false)
-                                .desired_width(f32::INFINITY)
-                                .font(egui::TextStyle::Monospace)
-                                .text_color(Palette::TERM_FG)
-                                .id_salt("terminal_input"),
-                        );
-                        if app.focus_term {
-                            resp.request_focus();
-                            app.focus_term = false;
-                        }
-                        if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                            submit = Some(std::mem::take(&mut app.term_input));
-                        }
-                    });
+                    ui.label(RichText::new(app.term.render()).monospace().size(13.0).color(Palette::TERM_FG));
                 });
         });
+}
 
-    if let Some(line) = submit {
-        if has_ssh {
-            // Envia pro servidor (o shell remoto ecoa e responde).
-            let mut data = line.into_bytes();
-            data.push(b'\n');
-            if let Some(s) = &app.ssh {
-                s.send_input(&data);
+/// Mapeia teclas especiais para os bytes que o terminal espera (setas, Enter, Esc, Ctrl+letra).
+fn key_to_bytes(key: egui::Key, m: &egui::Modifiers) -> Option<Vec<u8>> {
+    use egui::Key;
+    let v = match key {
+        Key::Enter => vec![b'\r'],
+        Key::Backspace => vec![0x7f],
+        Key::Tab => vec![b'\t'],
+        Key::Escape => vec![0x1b],
+        Key::ArrowUp => b"\x1b[A".to_vec(),
+        Key::ArrowDown => b"\x1b[B".to_vec(),
+        Key::ArrowRight => b"\x1b[C".to_vec(),
+        Key::ArrowLeft => b"\x1b[D".to_vec(),
+        Key::Home => b"\x1b[H".to_vec(),
+        Key::End => b"\x1b[F".to_vec(),
+        Key::Delete => b"\x1b[3~".to_vec(),
+        Key::PageUp => b"\x1b[5~".to_vec(),
+        Key::PageDown => b"\x1b[6~".to_vec(),
+        _ => {
+            if m.ctrl {
+                let ch = key.name().chars().next().unwrap_or(' ');
+                if ch.is_ascii_alphabetic() {
+                    return Some(vec![(ch.to_ascii_uppercase() as u8) & 0x1f]);
+                }
             }
-        } else {
-            // Modo eco local.
-            app.term_buf.push_str(&line);
-            app.term_buf.push('\n');
+            return None;
         }
-        app.focus_term = true;
-    }
+    };
+    Some(v)
 }
 
 fn banner_echo(c: &Connection) -> String {

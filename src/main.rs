@@ -9,6 +9,7 @@ use eframe::egui;
 mod app;
 mod model;
 mod ssh;
+mod term;
 mod theme;
 
 fn main() -> eframe::Result<()> {
