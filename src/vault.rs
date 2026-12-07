@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::Connection;
+use crate::model::{Connection, Snippet};
 
 /// Versão do formato do cofre. Usada para migrações automáticas.
 const SCHEMA_CURRENT: u32 = 1;
@@ -57,6 +57,25 @@ pub fn load() -> Result<Vec<Connection>, String> {
         let _ = save(&connections);
     }
     Ok(connections)
+}
+
+// ---- Snippets (comandos salvos) — JSON simples, não são segredo ----
+
+fn snippets_path() -> std::path::PathBuf {
+    vault_path().with_file_name("snippets.json")
+}
+
+pub fn load_snippets() -> Vec<Snippet> {
+    match std::fs::read(snippets_path()) {
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
+}
+
+pub fn save_snippets(snips: &[Snippet]) {
+    if let Ok(json) = serde_json::to_vec_pretty(snips) {
+        let _ = std::fs::write(snippets_path(), json);
+    }
 }
 
 // ---- DPAPI via FFI direto (Windows) ----

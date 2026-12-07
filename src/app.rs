@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, Color32, RichText, Sense};
 
-use crate::model::{self, AuthMethod, Connection, Protocol};
+use crate::model::{self, AuthMethod, Connection, Protocol, Snippet};
 use crate::ssh::{SshSession, TermMsg};
 use crate::telnet::TelnetSession;
 use crate::term::Term;
@@ -167,6 +167,13 @@ pub struct JrcNexusApp {
     session: Option<Session>,
     form: Option<ConnForm>,
     focus_term: bool,
+    // Snippets (comandos salvos) e estado do painel.
+    snippets: Vec<Snippet>,
+    show_snippets: bool,
+    snip_name: String,
+    snip_cmd: String,
+    // Mensagem rápida na barra da sessão (ex.: "Sessão exportada").
+    flash: String,
 }
 
 const TERM_COLS: usize = 120;
@@ -193,6 +200,11 @@ impl JrcNexusApp {
             session: None,
             form: None,
             focus_term: false,
+            snippets: vault::load_snippets(),
+            show_snippets: false,
+            snip_name: String::new(),
+            snip_cmd: String::new(),
+            flash: String::new(),
         }
     }
 
@@ -268,7 +280,24 @@ impl JrcNexusApp {
             match m {
                 TermMsg::Data(d) => self.term.feed(&d),
                 TermMsg::Info(i) => self.term.feed_str(&format!("[ {i} ]\r\n")),
-                TermMsg::Closed(c) => self.term.feed_str(&format!("\r\n[ {c} ]\r\n")),
+                TermMsg::Closed(c) => {
+                    self.term.feed_str(&format!("\r\n[ {c} ]\r\n"));
+                    // Fallback automático: se a autenticação SSH embutida falhar
+                    // (equipamentos de cripto legada: MikroTik, Huawei, roteadores),
+                    // abre a mesma conexão no PuTTY, que negocia esses métodos.
+                    let low = c.to_lowercase();
+                    if low.contains("authentication") || low.contains("auten") {
+                        if let Some(idx) = self.open {
+                            let conn = self.connections[idx].clone();
+                            if conn.protocol == Protocol::Ssh && !conn.via_putty && launch_putty(&conn) {
+                                self.term.feed_str(
+                                    "\r\n[ Autenticação legada detectada — abrindo no PuTTY. \
+                                     Dica: marque \"Acessar via: PuTTY\" nesta conexão para ir direto. ]\r\n",
+                                );
+                            }
+                        }
+                    }
+                }
             }
         }
         // Responde consultas do terminal (cursor/atributos) pro servidor não travar esperando.
@@ -292,6 +321,23 @@ impl JrcNexusApp {
         match self.open {
             Some(o) if o == idx => self.open = None,
             Some(o) if o > idx => self.open = Some(o - 1),
+            _ => {}
+        }
+        self.persist();
+    }
+
+    /// Move uma conexão para cima (dir=-1) ou para baixo (dir=+1) na ordem e persiste.
+    fn move_connection(&mut self, idx: usize, dir: i32) {
+        let target = idx as i32 + dir;
+        if target < 0 || target as usize >= self.connections.len() {
+            return;
+        }
+        let target = target as usize;
+        self.connections.swap(idx, target);
+        // Mantém a sessão aberta (se houver) apontando para o mesmo equipamento.
+        match self.open {
+            Some(o) if o == idx => self.open = Some(target),
+            Some(o) if o == target => self.open = Some(idx),
             _ => {}
         }
         self.persist();
@@ -603,6 +649,7 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
     let mut to_open: Option<usize> = None;
     let mut to_delete: Option<usize> = None;
     let mut to_edit: Option<usize> = None;
+    let mut to_move: Option<(usize, i32)> = None;
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         let gap = 12.0;
         let target = 300.0;
@@ -620,11 +667,13 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 for (k, &i) in chunk.iter().enumerate() {
                     let c = app.connections[i].clone();
-                    let (del, edit, clicked) = draw_card(ui, &c, card_w, card_h);
+                    let (del, edit, clicked, mv) = draw_card(ui, &c, card_w, card_h);
                     if del {
                         to_delete = Some(i);
                     } else if edit {
                         to_edit = Some(i);
+                    } else if mv != 0 {
+                        to_move = Some((i, mv));
                     } else if clicked {
                         to_open = Some(i);
                     }
@@ -640,18 +689,21 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
         app.remove_connection(i);
     } else if let Some(i) = to_edit {
         app.form = Some(ConnForm::editar(i, &app.connections[i]));
+    } else if let Some((i, dir)) = to_move {
+        app.move_connection(i, dir);
     } else if let Some(i) = to_open {
         app.open_session(i);
     }
 }
 
-/// Desenha um card de equipamento com tamanho fixo. Retorna (excluir, editar, abrir).
-fn draw_card(ui: &mut egui::Ui, c: &Connection, w: f32, h: f32) -> (bool, bool, bool) {
+/// Desenha um card. Retorna (excluir, editar, abrir, mover: -1=subir, +1=descer).
+fn draw_card(ui: &mut egui::Ui, c: &Connection, w: f32, h: f32) -> (bool, bool, bool, i32) {
     let out = ui.allocate_ui(egui::vec2(w, h), |ui| {
         let inner = theme::card().show(ui, |ui| {
             ui.set_min_size(egui::vec2(w - 24.0, h - 24.0));
             let mut del = false;
             let mut edit = false;
+            let mut mv = 0i32;
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 // ícone de terminal
                 {
@@ -687,7 +739,7 @@ fn draw_card(ui: &mut egui::Ui, c: &Connection, w: f32, h: f32) -> (bool, bool, 
                         }
                     });
                 });
-                // ações: editar / excluir (canto superior direito)
+                // ações: reordenar / editar / excluir (canto superior direito)
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
                     if action_icon(ui, icon_trash).on_hover_text("Remover").clicked() {
                         del = true;
@@ -695,14 +747,20 @@ fn draw_card(ui: &mut egui::Ui, c: &Connection, w: f32, h: f32) -> (bool, bool, 
                     if action_icon(ui, icon_pencil).on_hover_text("Editar").clicked() {
                         edit = true;
                     }
+                    if action_icon(ui, icon_down).on_hover_text("Descer").clicked() {
+                        mv = 1;
+                    }
+                    if action_icon(ui, icon_up).on_hover_text("Subir").clicked() {
+                        mv = -1;
+                    }
                 });
             });
-            (del, edit)
+            (del, edit, mv)
         });
         inner.inner
     });
 
-    let (del, edit) = out.inner;
+    let (del, edit, mv) = out.inner;
     let resp = out.response.interact(Sense::click());
     if resp.hovered() {
         ui.painter().rect_stroke(
@@ -713,7 +771,7 @@ fn draw_card(ui: &mut egui::Ui, c: &Connection, w: f32, h: f32) -> (bool, bool, 
         );
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    (del, edit, resp.clicked())
+    (del, edit, resp.clicked(), mv)
 }
 
 fn group_card(ui: &mut egui::Ui, icon: GIcon, title: &str, subtitle: &str, selected: bool) -> bool {
@@ -769,6 +827,10 @@ fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
             ui.label(RichText::new(&c.name).strong().size(16.0));
             theme::badge(ui, c.protocol.label(), Palette::ACCENT, Palette::ACCENT_DARK);
             ui.label(RichText::new(c.endpoint()).monospace().size(12.0).color(Palette::MUTED));
+            if !app.flash.is_empty() {
+                ui.add_space(10.0);
+                ui.label(RichText::new(&app.flash).size(12.0).color(Palette::GREEN));
+            }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
@@ -778,16 +840,48 @@ fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
                 {
                     app.close_session();
                 }
-                for label in ["Exportar sessão", "Copiar tela", "Snippets", "Arquivos"] {
-                    ui.button(RichText::new(label).color(Palette::MUTED))
-                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                if ui
+                    .button(RichText::new("Exportar sessão").color(Palette::MUTED))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    match export_session(&app.term.text(), &c.name) {
+                        Ok(path) => app.flash = format!("Sessão salva em {}", path.display()),
+                        Err(e) => app.flash = format!("Falha ao exportar: {e}"),
+                    }
                 }
+                if ui
+                    .button(RichText::new("Copiar tela").color(Palette::MUTED))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    ui.ctx().copy_text(app.term.text());
+                    app.flash = "Tela copiada".to_string();
+                }
+                if ui
+                    .button(RichText::new("Snippets").color(Palette::MUTED))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    app.show_snippets = !app.show_snippets;
+                }
+                ui.button(RichText::new("Arquivos").color(Palette::MUTED))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
             });
         });
     });
 
     if app.open.is_none() {
         return; // sessão foi encerrada no botão acima
+    }
+
+    // Painel de snippets (comandos salvos). Retorna o comando a enviar, se houver.
+    if let Some(cmd) = snippets_window(app, ui.ctx()) {
+        let mut bytes = cmd.into_bytes();
+        bytes.push(b'\r');
+        if let Some(s) = &app.session {
+            s.send_input(&bytes);
+        }
     }
 
     ui.add_space(10.0);
@@ -806,8 +900,9 @@ fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
         }
     }
 
-    // Captura de teclado crua (estilo PuTTY), só quando não há formulário aberto.
-    if app.form.is_none() {
+    // Captura de teclado crua (estilo PuTTY), só quando não há formulário nem
+    // o painel de snippets aberto (senão o que você digita neles iria pra sessão).
+    if app.form.is_none() && !app.show_snippets {
         let mut keys: Vec<u8> = Vec::new();
         ui.input(|i| {
             for ev in &i.events {
@@ -971,10 +1066,14 @@ fn term_layout(term: &Term) -> egui::text::LayoutJob {
             );
         }
         for run in line {
-            let color = run
+            let mut color = run
                 .fg
                 .map(|(r, g, b)| Color32::from_rgb(r, g, b))
                 .unwrap_or(default_fg);
+            // Negrito sem fonte bold: clareia a cor (padrão clássico "bold = bright").
+            if run.bold {
+                color = brighten(color);
+            }
             let mut fmt = TextFormat { font_id: font.clone(), color, ..Default::default() };
             if let Some((r, g, b)) = run.bg {
                 fmt.background = Color32::from_rgb(r, g, b);
@@ -983,6 +1082,101 @@ fn term_layout(term: &Term) -> egui::text::LayoutJob {
         }
     }
     job
+}
+
+/// Clareia uma cor (move ~40% em direção ao branco) para simular negrito.
+fn brighten(c: Color32) -> Color32 {
+    let up = |v: u8| (v as u16 + (255 - v as u16) * 2 / 5) as u8;
+    Color32::from_rgb(up(c.r()), up(c.g()), up(c.b()))
+}
+
+/// Pasta onde as sessões exportadas são salvas: Documentos\JRCNEXUS (fallback: cofre).
+fn export_dir() -> std::path::PathBuf {
+    if let Ok(up) = std::env::var("USERPROFILE") {
+        let dir = std::path::Path::new(&up).join("Documents").join("JRCNEXUS");
+        let _ = std::fs::create_dir_all(&dir);
+        return dir;
+    }
+    vault::vault_path().with_file_name("")
+}
+
+/// Salva o texto da sessão num .txt e devolve o caminho.
+fn export_session(text: &str, host: &str) -> std::io::Result<std::path::PathBuf> {
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let safe: String = host
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '_' })
+        .collect();
+    let path = export_dir().join(format!("sessao_{safe}_{ts}.txt"));
+    std::fs::write(&path, text)?;
+    Ok(path)
+}
+
+/// Janela de snippets (comandos salvos). Devolve o comando a enviar, se algum foi clicado.
+fn snippets_window(app: &mut JrcNexusApp, ctx: &egui::Context) -> Option<String> {
+    if !app.show_snippets {
+        return None;
+    }
+    let mut send: Option<String> = None;
+    let mut open = true;
+    egui::Window::new(RichText::new("Snippets").size(16.0).strong())
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(420.0)
+        .show(ctx, |ui| {
+            ui.label(RichText::new("Comandos salvos — clique em Enviar para mandar na sessão.").size(12.0).color(Palette::MUTED));
+            ui.add_space(6.0);
+
+            // Cadastro de novo snippet.
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut app.snip_name).hint_text("nome").desired_width(120.0));
+                ui.add(egui::TextEdit::singleline(&mut app.snip_cmd).hint_text("comando (ex.: htop)").desired_width(200.0));
+                if ui.button(RichText::new("Salvar").color(Color32::WHITE)).clicked()
+                    && !app.snip_cmd.trim().is_empty()
+                {
+                    let name = if app.snip_name.trim().is_empty() {
+                        app.snip_cmd.clone()
+                    } else {
+                        app.snip_name.clone()
+                    };
+                    app.snippets.push(Snippet { name, cmd: app.snip_cmd.clone() });
+                    app.snip_name.clear();
+                    app.snip_cmd.clear();
+                    vault::save_snippets(&app.snippets);
+                }
+            });
+
+            ui.separator();
+
+            if app.snippets.is_empty() {
+                ui.label(RichText::new("Nenhum snippet ainda.").size(12.0).color(Palette::MUTED));
+            }
+            let mut del: Option<usize> = None;
+            for (i, s) in app.snippets.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    if ui.button(RichText::new("Enviar").color(Palette::ACCENT)).clicked() {
+                        send = Some(s.cmd.clone());
+                    }
+                    ui.label(RichText::new(&s.name).strong().size(13.0));
+                    ui.label(RichText::new(&s.cmd).monospace().size(11.0).color(Palette::MUTED));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button(RichText::new("remover").size(11.0).color(Palette::AMBER)).clicked() {
+                            del = Some(i);
+                        }
+                    });
+                });
+            }
+            if let Some(i) = del {
+                app.snippets.remove(i);
+                vault::save_snippets(&app.snippets);
+            }
+        });
+    app.show_snippets = open;
+    send
 }
 
 fn banner_echo(c: &Connection) -> String {
@@ -1103,6 +1297,24 @@ fn icon_trash(p: &egui::Painter, rect: egui::Rect, c: Color32) {
     p.line_segment([egui::pos2(cx, lid + 3.0), egui::pos2(cx, r.bottom() - 2.0)], s);
     p.line_segment([egui::pos2(cx - 3.5, lid + 3.0), egui::pos2(cx - 4.0, r.bottom() - 2.0)], s);
     p.line_segment([egui::pos2(cx + 3.5, lid + 3.0), egui::pos2(cx + 4.0, r.bottom() - 2.0)], s);
+}
+
+fn icon_up(p: &egui::Painter, rect: egui::Rect, c: Color32) {
+    // Chevron apontando para cima (subir na ordem).
+    let r = rect.shrink(4.0);
+    let s = egui::Stroke::new(1.8, c);
+    let cx = r.center().x;
+    p.line_segment([egui::pos2(r.left(), r.bottom()), egui::pos2(cx, r.top())], s);
+    p.line_segment([egui::pos2(cx, r.top()), egui::pos2(r.right(), r.bottom())], s);
+}
+
+fn icon_down(p: &egui::Painter, rect: egui::Rect, c: Color32) {
+    // Chevron apontando para baixo (descer na ordem).
+    let r = rect.shrink(4.0);
+    let s = egui::Stroke::new(1.8, c);
+    let cx = r.center().x;
+    p.line_segment([egui::pos2(r.left(), r.top()), egui::pos2(cx, r.bottom())], s);
+    p.line_segment([egui::pos2(cx, r.bottom()), egui::pos2(r.right(), r.top())], s);
 }
 
 fn icon_grid(p: &egui::Painter, rect: egui::Rect, c: Color32) {

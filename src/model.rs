@@ -22,6 +22,13 @@ impl Protocol {
     }
 }
 
+/// Comando salvo para enviar à sessão com um clique.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Snippet {
+    pub name: String,
+    pub cmd: String,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AuthMethod {
     SenhaOuChave,

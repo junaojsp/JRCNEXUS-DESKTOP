@@ -11,21 +11,26 @@ pub struct Cell {
     pub ch: char,
     pub fg: Option<Rgb>,
     pub bg: Option<Rgb>,
+    pub bold: bool,
 }
 
 impl Cell {
-    const BLANK: Cell = Cell { ch: ' ', fg: None, bg: None };
+    const BLANK: Cell = Cell { ch: ' ', fg: None, bg: None, bold: false };
     fn is_blank(&self) -> bool {
         self.ch == ' ' && self.fg.is_none() && self.bg.is_none()
     }
 }
 
-/// Um trecho contíguo de uma linha com a mesma cor, pronto pra desenhar.
+/// Um trecho contíguo de uma linha com a mesma cor/estilo, pronto pra desenhar.
 pub struct Run {
     pub text: String,
     pub fg: Option<Rgb>,
     pub bg: Option<Rgb>,
+    pub bold: bool,
 }
+
+/// Máximo de linhas guardadas no histórico de rolagem (scrollback).
+const SCROLLBACK_MAX: usize = 5000;
 
 pub struct Screen {
     pub cols: usize,
@@ -33,9 +38,12 @@ pub struct Screen {
     pub cells: Vec<Vec<Cell>>,
     pub cx: usize,
     pub cy: usize,
+    // Linhas que já saíram pelo topo da tela, guardadas para rolar pra cima.
+    scrollback: Vec<Vec<Cell>>,
     // Atributos SGR correntes (None = cor padrão do tema).
     cur_fg: Option<Rgb>,
     cur_bg: Option<Rgb>,
+    cur_bold: bool,
     // Respostas que o terminal deve mandar de volta ao servidor (consultas de cursor/atributos).
     pub replies: Vec<u8>,
 }
@@ -48,8 +56,10 @@ impl Screen {
             cells: vec![vec![Cell::BLANK; cols]; rows],
             cx: 0,
             cy: 0,
+            scrollback: Vec::new(),
             cur_fg: None,
             cur_bg: None,
+            cur_bold: false,
             replies: Vec::new(),
         }
     }
@@ -57,7 +67,13 @@ impl Screen {
     fn newline(&mut self) {
         self.cy += 1;
         if self.cy >= self.rows {
-            self.cells.remove(0);
+            // A linha do topo some da tela: guarda no histórico (com limite).
+            let gone = self.cells.remove(0);
+            self.scrollback.push(gone);
+            if self.scrollback.len() > SCROLLBACK_MAX {
+                let extra = self.scrollback.len() - SCROLLBACK_MAX;
+                self.scrollback.drain(..extra);
+            }
             self.cells.push(vec![Cell::BLANK; self.cols]);
             self.cy = self.rows - 1;
         }
@@ -70,6 +86,7 @@ impl Screen {
         if flat.is_empty() {
             self.cur_fg = None;
             self.cur_bg = None;
+            self.cur_bold = false;
             return;
         }
         let mut i = 0;
@@ -79,7 +96,10 @@ impl Screen {
                 0 => {
                     self.cur_fg = None;
                     self.cur_bg = None;
+                    self.cur_bold = false;
                 }
+                1 => self.cur_bold = true,
+                22 => self.cur_bold = false,
                 30..=37 => self.cur_fg = Some(ansi16((code - 30) as u8)),
                 90..=97 => self.cur_fg = Some(ansi16((code - 90 + 8) as u8)),
                 39 => self.cur_fg = None,
@@ -123,7 +143,8 @@ impl Perform for Screen {
             self.cx = 0;
             self.newline();
         }
-        self.cells[self.cy][self.cx] = Cell { ch: c, fg: self.cur_fg, bg: self.cur_bg };
+        self.cells[self.cy][self.cx] =
+            Cell { ch: c, fg: self.cur_fg, bg: self.cur_bg, bold: self.cur_bold };
         self.cx += 1;
     }
 
@@ -321,10 +342,12 @@ impl Term {
         self.screen.cy = self.screen.cy.min(rows - 1);
     }
 
-    /// Conteúdo da tela em trechos coloridos (um Vec de linhas; cada linha é um Vec de Run).
+    /// Conteúdo (histórico + tela) em trechos coloridos: um Vec de linhas, cada
+    /// linha um Vec de Run. Inclui o scrollback para a rolagem pra cima.
     pub fn runs(&self) -> Vec<Vec<Run>> {
-        let mut out: Vec<Vec<Run>> = Vec::with_capacity(self.screen.rows);
-        for row in &self.screen.cells {
+        let mut out: Vec<Vec<Run>> =
+            Vec::with_capacity(self.screen.scrollback.len() + self.screen.rows);
+        for row in self.screen.scrollback.iter().chain(self.screen.cells.iter()) {
             // Recorta espaços em branco (cor padrão) no fim da linha.
             let mut last = 0;
             for (i, c) in row.iter().enumerate() {
@@ -335,12 +358,12 @@ impl Term {
             let mut runs: Vec<Run> = Vec::new();
             for c in &row[..last] {
                 if let Some(r) = runs.last_mut() {
-                    if r.fg == c.fg && r.bg == c.bg {
+                    if r.fg == c.fg && r.bg == c.bg && r.bold == c.bold {
                         r.text.push(c.ch);
                         continue;
                     }
                 }
-                runs.push(Run { text: c.ch.to_string(), fg: c.fg, bg: c.bg });
+                runs.push(Run { text: c.ch.to_string(), fg: c.fg, bg: c.bg, bold: c.bold });
             }
             out.push(runs);
         }
@@ -349,5 +372,20 @@ impl Term {
             out.pop();
         }
         out
+    }
+
+    /// Conteúdo (histórico + tela) como texto puro, para copiar/exportar.
+    pub fn text(&self) -> String {
+        let mut lines: Vec<String> = self
+            .screen
+            .scrollback
+            .iter()
+            .chain(self.screen.cells.iter())
+            .map(|row| row.iter().map(|c| c.ch).collect::<String>().trim_end().to_string())
+            .collect();
+        while lines.len() > 1 && lines.last().map(|l| l.is_empty()).unwrap_or(false) {
+            lines.pop();
+        }
+        lines.join("\n")
     }
 }
