@@ -1356,7 +1356,17 @@ fn human_size(n: u64) -> String {
     }
 }
 
-/// Janela "Transferência de arquivos" (SFTP): envio à esquerda, navegador à direita.
+/// Botão compacto e visível (azul) para a tela de Arquivos.
+fn fbtn(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    ui.add(
+        egui::Button::new(RichText::new(text).color(Palette::ACCENT).size(12.0))
+            .fill(Palette::ACCENT_DARK)
+            .stroke(egui::Stroke::new(1.0, Palette::ACCENT)),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Janela "Transferência de arquivos": envio à esquerda, navegador à direita.
 fn files_window(app: &mut JrcNexusApp, ctx: &egui::Context) {
     if app.files.is_none() {
         return;
@@ -1393,7 +1403,7 @@ fn files_window(app: &mut JrcNexusApp, ctx: &egui::Context) {
                         let ui = &mut cols[0];
                         ui.label(RichText::new("ENVIAR ARQUIVO").size(11.0).strong().color(Palette::MUTED));
                         ui.add_space(6.0);
-                        if ui.button("Escolher arquivo...").clicked() {
+                        if fbtn(ui, "Escolher arquivo...").clicked() {
                             pick_file = true;
                         }
                         let sel = fb
@@ -1438,14 +1448,14 @@ fn files_window(app: &mut JrcNexusApp, ctx: &egui::Context) {
                         ui.label(RichText::new("DIRETÓRIO ATUAL").size(11.0).strong().color(Palette::MUTED));
                         ui.add_space(6.0);
                         ui.horizontal(|ui| {
-                            ui.add(egui::TextEdit::singleline(&mut fb.path_edit).desired_width(200.0));
-                            if ui.button("Ir").clicked() {
+                            ui.add(egui::TextEdit::singleline(&mut fb.path_edit).desired_width(180.0));
+                            if fbtn(ui, "Ir").clicked() {
                                 do_list = Some(fb.path_edit.clone());
                             }
-                            if ui.button("Subir").clicked() {
+                            if fbtn(ui, "Subir").clicked() {
                                 do_list = Some(remote_parent(&fb.path));
                             }
-                            if ui.button("Atualizar").clicked() {
+                            if fbtn(ui, "Atualizar").clicked() {
                                 do_list = Some(fb.path.clone());
                             }
                         });
@@ -1466,11 +1476,11 @@ fn files_window(app: &mut JrcNexusApp, ctx: &egui::Context) {
                                             egui::Layout::right_to_left(egui::Align::Center),
                                             |ui| {
                                                 if e.is_dir {
-                                                    if ui.button("Abrir").clicked() {
+                                                    if fbtn(ui, "Abrir").clicked() {
                                                         do_list = Some(remote_join(&fb.path, &e.name));
                                                     }
                                                 } else {
-                                                    if ui.button("Baixar").clicked() {
+                                                    if fbtn(ui, "Baixar").clicked() {
                                                         do_download = Some((
                                                             remote_join(&fb.path, &e.name),
                                                             e.name.clone(),
@@ -1500,7 +1510,7 @@ fn files_window(app: &mut JrcNexusApp, ctx: &egui::Context) {
                             };
                             ui.label(RichText::new(&fb.status).size(12.0).strong().color(scol));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.button("Fechar").clicked() {
+                                if fbtn(ui, "Fechar").clicked() {
                                     close = true;
                                 }
                             });
