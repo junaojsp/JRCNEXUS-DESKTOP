@@ -862,7 +862,11 @@ fn launch_putty(c: &Connection) -> bool {
                 }
             }
             Protocol::Telnet => {
-                cmd.arg("-telnet").arg(&c.host).arg("-P").arg(c.port.to_string());
+                cmd.arg("-telnet");
+                if !c.user.trim().is_empty() {
+                    cmd.arg("-l").arg(c.user.trim()); // auto-preenche o usuário (Telnet não aceita senha por CLI)
+                }
+                cmd.arg("-P").arg(c.port.to_string()).arg(&c.host);
             }
             Protocol::Serial => {
                 cmd.arg("-serial").arg(&c.host);
