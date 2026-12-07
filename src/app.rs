@@ -432,6 +432,7 @@ fn form_window(app: &mut JrcNexusApp, ctx: &egui::Context) {
                             ui.label(RichText::new("PROTOCOLO").size(11.0).strong().color(Palette::MUTED));
                             ui.add_space(8.0);
                             labeled(ui, "Protocolo", |ui| {
+                                let prev = form.protocol;
                                 egui::ComboBox::from_id_salt("f_proto")
                                     .selected_text(form.protocol.label())
                                     .show_ui(ui, |ui| {
@@ -439,6 +440,17 @@ fn form_window(app: &mut JrcNexusApp, ctx: &egui::Context) {
                                         ui.selectable_value(&mut form.protocol, Protocol::Telnet, "TELNET");
                                         ui.selectable_value(&mut form.protocol, Protocol::Serial, "SERIAL");
                                     });
+                                // Ao trocar o protocolo, ajusta a porta padrão (22 SSH / 23 Telnet),
+                                // sem sobrescrever uma porta que o usuário tenha customizado.
+                                if form.protocol != prev {
+                                    let novo = default_port(form.protocol);
+                                    if !novo.is_empty()
+                                        && (form.port.trim().is_empty()
+                                            || form.port.trim() == default_port(prev))
+                                    {
+                                        form.port = novo.to_string();
+                                    }
+                                }
                             });
                             labeled(ui, "Destino", |ui| {
                                 ui.add(egui::TextEdit::singleline(&mut form.host).hint_text("IP ou hostname").desired_width(110.0));
@@ -1177,6 +1189,15 @@ fn snippets_window(app: &mut JrcNexusApp, ctx: &egui::Context) -> Option<String>
         });
     app.show_snippets = open;
     send
+}
+
+/// Porta padrão por protocolo (SSH 22, Telnet 23; Serial não usa porta TCP).
+fn default_port(p: Protocol) -> &'static str {
+    match p {
+        Protocol::Ssh => "22",
+        Protocol::Telnet => "23",
+        Protocol::Serial => "",
+    }
 }
 
 fn banner_echo(c: &Connection) -> String {
