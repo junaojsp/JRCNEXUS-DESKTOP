@@ -11,6 +11,7 @@ mod model;
 mod ssh;
 mod term;
 mod theme;
+mod vault;
 
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {

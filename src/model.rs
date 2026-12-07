@@ -3,7 +3,9 @@
 // destino, usuário, autenticação, senha, chave SSH, favorito).
 // v1: dados em memória. Persistência local (criptografada) entra na próxima camada.
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Protocol {
     Ssh,
     Telnet,
@@ -20,7 +22,7 @@ impl Protocol {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AuthMethod {
     SenhaOuChave,
     Senha,
@@ -37,7 +39,7 @@ impl AuthMethod {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Connection {
     pub name: String,
     pub host: String,

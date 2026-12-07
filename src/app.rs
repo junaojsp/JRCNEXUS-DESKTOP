@@ -7,6 +7,7 @@ use crate::model::{self, AuthMethod, Connection, Protocol};
 use crate::ssh::{SshSession, TermMsg};
 use crate::term::Term;
 use crate::theme::{self, Palette};
+use crate::vault;
 
 /// Estado do formulário de Nova conexão / Editar conexão.
 struct ConnForm {
@@ -139,8 +140,14 @@ const TERM_ROWS: usize = 34;
 impl JrcNexusApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::apply(&cc.egui_ctx);
+        // Carrega o cofre (DPAPI); se não existir ainda, parte dos equipamentos de exemplo.
+        let connections = if vault::exists() {
+            vault::load().unwrap_or_else(|_| model::seed())
+        } else {
+            model::seed()
+        };
         Self {
-            connections: model::seed(),
+            connections,
             nav: Nav::Conexoes,
             proto_filter: None,
             only_putty: false,
@@ -237,6 +244,12 @@ impl JrcNexusApp {
             Some(o) if o > idx => self.open = Some(o - 1),
             _ => {}
         }
+        self.persist();
+    }
+
+    /// Salva as conexões no cofre (DPAPI).
+    fn persist(&self) {
+        let _ = vault::save(&self.connections);
     }
 }
 
@@ -408,6 +421,7 @@ fn form_window(app: &mut JrcNexusApp, ctx: &egui::Context) {
                 }
             };
             keep_open = false;
+            app.persist();
             if matches!(a, FormAction::SaveConnect) {
                 app.open_session(idx);
             }
@@ -419,7 +433,7 @@ fn form_window(app: &mut JrcNexusApp, ctx: &egui::Context) {
     }
 }
 
-fn top_bar(app: &mut JrcNexusApp, ctx: &egui::Context) {
+fn top_bar(_app: &mut JrcNexusApp, ctx: &egui::Context) {
     egui::TopBottomPanel::top("topbar")
         .exact_height(56.0)
         .frame(egui::Frame::new().fill(Palette::PANEL).inner_margin(egui::Margin::symmetric(18, 8)))
@@ -429,28 +443,6 @@ fn top_bar(app: &mut JrcNexusApp, ctx: &egui::Context) {
                 ui.add_space(6.0);
                 ui.label(RichText::new("JRCNEXUS").size(18.0).strong().color(Palette::TEXT));
                 ui.label(RichText::new("DESKTOP").size(18.0).color(Palette::ACCENT).strong());
-
-                // Centro: alternador Local / Servidor em pílula
-                ui.add_space(28.0);
-                egui::Frame::new()
-                    .fill(Palette::ACCENT_DARK)
-                    .corner_radius(egui::CornerRadius::same(16))
-                    .inner_margin(egui::Margin::symmetric(4, 3))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            if ui.selectable_label(!app.server_mode, "  Local  ").clicked() {
-                                app.server_mode = false;
-                            }
-                            if ui.selectable_label(app.server_mode, "  Servidor  ").clicked() {
-                                app.server_mode = true;
-                            }
-                        });
-                    });
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.button(RichText::new("Configurações  ▾").color(Palette::MUTED))
-                        .on_hover_cursor(egui::CursorIcon::PointingHand);
-                });
             });
         });
 }
@@ -462,16 +454,7 @@ fn side_bar(app: &mut JrcNexusApp, ctx: &egui::Context) {
         .frame(egui::Frame::new().fill(Palette::SIDEBAR).inner_margin(egui::Margin::same(12)))
         .show(ctx, |ui| {
             ui.add_space(4.0);
-            let items = [
-                (Nav::Conexoes, "Conexões"),
-                (Nav::Favoritos, "Favoritos"),
-                (Nav::Areas, "Áreas de trabalho"),
-                (Nav::Snippets, "Snippets"),
-                (Nav::Fabricantes, "Fabricantes e modelos"),
-                (Nav::ChavesSsh, "Chaves SSH"),
-                (Nav::ConsoleSerial, "Console serial"),
-                (Nav::Ia, "Assistente de IA"),
-            ];
+            let items = [(Nav::Conexoes, "Conexões")];
             for (nav, label) in items {
                 let selected = app.nav == nav && app.open.is_none();
                 let resp = ui
