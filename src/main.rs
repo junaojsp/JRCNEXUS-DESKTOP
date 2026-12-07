@@ -7,6 +7,7 @@ use std::sync::Arc;
 use eframe::egui;
 
 mod app;
+mod ftp;
 mod model;
 mod sftp;
 mod ssh;

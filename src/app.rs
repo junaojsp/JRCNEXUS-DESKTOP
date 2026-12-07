@@ -3,6 +3,7 @@
 
 use eframe::egui::{self, Color32, RichText, Sense};
 
+use crate::ftp::FtpSession;
 use crate::model::{self, AuthMethod, Connection, Protocol, Snippet};
 use crate::sftp::{FtpEntry, FtpMsg, SftpSession};
 use crate::ssh::{SshSession, TermMsg};
@@ -156,9 +157,42 @@ enum GIcon {
     Folder,
 }
 
-/// Estado da janela "Arquivos" (transferência SFTP) de uma conexão SSH.
+/// Sessão de transferência de arquivos: SFTP (SSH) ou FTP (MikroTik/Telnet).
+enum FileSession {
+    Sftp(SftpSession),
+    Ftp(FtpSession),
+}
+
+impl FileSession {
+    fn drain(&mut self) -> Vec<FtpMsg> {
+        match self {
+            FileSession::Sftp(s) => s.drain(),
+            FileSession::Ftp(f) => f.drain(),
+        }
+    }
+    fn list(&self, path: String) {
+        match self {
+            FileSession::Sftp(s) => s.list(path),
+            FileSession::Ftp(f) => f.list(path),
+        }
+    }
+    fn download(&self, remote: String, local: String) {
+        match self {
+            FileSession::Sftp(s) => s.download(remote, local),
+            FileSession::Ftp(f) => f.download(remote, local),
+        }
+    }
+    fn upload(&self, local: String, remote: String) {
+        match self {
+            FileSession::Sftp(s) => s.upload(local, remote),
+            FileSession::Ftp(f) => f.upload(local, remote),
+        }
+    }
+}
+
+/// Estado da janela "Arquivos" (SFTP em SSH, FTP em MikroTik/Telnet).
 struct FileBrowser {
-    session: SftpSession,
+    session: FileSession,
     title: String,
     endpoint: String,
     path: String,       // diretório atual (confirmado)
@@ -172,7 +206,21 @@ struct FileBrowser {
 
 impl FileBrowser {
     fn new(c: &Connection) -> Self {
-        let session = SftpSession::connect(c.host.clone(), c.port, c.user.clone(), c.password.clone());
+        // SSH → SFTP (porta da conexão). Telnet/MikroTik → FTP (porta 21).
+        let session = match c.protocol {
+            Protocol::Telnet => FileSession::Ftp(FtpSession::connect(
+                c.host.clone(),
+                21,
+                c.user.clone(),
+                c.password.clone(),
+            )),
+            _ => FileSession::Sftp(SftpSession::connect(
+                c.host.clone(),
+                c.port,
+                c.user.clone(),
+                c.password.clone(),
+            )),
+        };
         Self {
             session,
             title: c.name.clone(),
@@ -960,20 +1008,20 @@ fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
                 {
                     app.show_snippets = !app.show_snippets;
                 }
-                let is_ssh = c.protocol == Protocol::Ssh;
+                let can_files = matches!(c.protocol, Protocol::Ssh | Protocol::Telnet);
                 let arq = ui.add_enabled(
-                    is_ssh,
-                    egui::Button::new(RichText::new("Arquivos").color(if is_ssh {
+                    can_files,
+                    egui::Button::new(RichText::new("Arquivos").color(if can_files {
                         Palette::MUTED
                     } else {
                         Palette::DIM
                     })),
                 );
                 if arq
-                    .on_hover_text(if is_ssh {
-                        "Transferência de arquivos (SFTP)"
-                    } else {
-                        "Disponível só em conexões SSH"
+                    .on_hover_text(match c.protocol {
+                        Protocol::Ssh => "Transferência de arquivos (SFTP)",
+                        Protocol::Telnet => "Transferência de arquivos (FTP)",
+                        _ => "Disponível em SSH e Telnet",
                     })
                     .clicked()
                 {
