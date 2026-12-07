@@ -8,6 +8,7 @@ use eframe::egui;
 
 mod app;
 mod model;
+mod sftp;
 mod ssh;
 mod telnet;
 mod term;

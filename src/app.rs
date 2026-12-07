@@ -4,6 +4,7 @@
 use eframe::egui::{self, Color32, RichText, Sense};
 
 use crate::model::{self, AuthMethod, Connection, Protocol, Snippet};
+use crate::sftp::{FtpEntry, FtpMsg, SftpSession};
 use crate::ssh::{SshSession, TermMsg};
 use crate::telnet::TelnetSession;
 use crate::term::Term;
@@ -155,6 +156,57 @@ enum GIcon {
     Folder,
 }
 
+/// Estado da janela "Arquivos" (transferência SFTP) de uma conexão SSH.
+struct FileBrowser {
+    session: SftpSession,
+    title: String,
+    endpoint: String,
+    path: String,       // diretório atual (confirmado)
+    path_edit: String,  // campo editável de caminho
+    entries: Vec<FtpEntry>,
+    status: String,
+    local_file: Option<std::path::PathBuf>,
+    remote_dir: String,  // destino do envio (vazio = pasta atual)
+    remote_name: String, // nome remoto (vazio = nome original)
+}
+
+impl FileBrowser {
+    fn new(c: &Connection) -> Self {
+        let session = SftpSession::connect(c.host.clone(), c.port, c.user.clone(), c.password.clone());
+        Self {
+            session,
+            title: c.name.clone(),
+            endpoint: c.endpoint(),
+            path: "/".to_string(),
+            path_edit: "/".to_string(),
+            entries: Vec::new(),
+            status: "Conectando...".to_string(),
+            local_file: None,
+            remote_dir: String::new(),
+            remote_name: String::new(),
+        }
+    }
+}
+
+/// Junta diretório + nome num caminho POSIX remoto.
+fn remote_join(dir: &str, name: &str) -> String {
+    let d = dir.trim_end_matches('/');
+    if d.is_empty() {
+        format!("/{name}")
+    } else {
+        format!("{d}/{name}")
+    }
+}
+
+/// Diretório pai de um caminho POSIX.
+fn remote_parent(path: &str) -> String {
+    let p = path.trim_end_matches('/');
+    match p.rfind('/') {
+        Some(0) | None => "/".to_string(),
+        Some(i) => p[..i].to_string(),
+    }
+}
+
 pub struct JrcNexusApp {
     connections: Vec<Connection>,
     nav: Nav,
@@ -174,6 +226,8 @@ pub struct JrcNexusApp {
     snip_cmd: String,
     // Mensagem rápida na barra da sessão (ex.: "Sessão exportada").
     flash: String,
+    // Janela de Arquivos (SFTP), aberta sob demanda.
+    files: Option<FileBrowser>,
 }
 
 const TERM_COLS: usize = 120;
@@ -205,6 +259,7 @@ impl JrcNexusApp {
             snip_name: String::new(),
             snip_cmd: String::new(),
             flash: String::new(),
+            files: None,
         }
     }
 
@@ -313,6 +368,31 @@ impl JrcNexusApp {
         }
     }
 
+    /// Processa mensagens da sessão SFTP (chamado a cada frame quando a janela está aberta).
+    fn drain_files(&mut self, ctx: &egui::Context) {
+        let msgs = self.files.as_mut().map(|f| f.session.drain()).unwrap_or_default();
+        if let Some(fb) = &mut self.files {
+            for m in msgs {
+                match m {
+                    FtpMsg::Connected(home) => {
+                        fb.path = home.clone();
+                        fb.path_edit = home;
+                        fb.status = "Conectado.".to_string();
+                    }
+                    FtpMsg::Listing { path, entries } => {
+                        fb.status = format!("{} itens", entries.len());
+                        fb.path = path.clone();
+                        fb.path_edit = path;
+                        fb.entries = entries;
+                    }
+                    FtpMsg::Status(s) => fb.status = s,
+                    FtpMsg::Error(e) => fb.status = format!("Erro: {e}"),
+                }
+            }
+            ctx.request_repaint();
+        }
+    }
+
     fn remove_connection(&mut self, idx: usize) {
         if idx >= self.connections.len() {
             return;
@@ -352,6 +432,7 @@ impl JrcNexusApp {
 impl eframe::App for JrcNexusApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_ssh(ctx);
+        self.drain_files(ctx);
         top_bar(self, ctx);
         side_bar(self, ctx);
 
@@ -369,6 +450,7 @@ impl eframe::App for JrcNexusApp {
             });
 
         form_window(self, ctx);
+        files_window(self, ctx);
     }
 }
 
@@ -877,8 +959,25 @@ fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
                 {
                     app.show_snippets = !app.show_snippets;
                 }
-                ui.button(RichText::new("Arquivos").color(Palette::MUTED))
-                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let is_ssh = c.protocol == Protocol::Ssh;
+                let arq = ui.add_enabled(
+                    is_ssh,
+                    egui::Button::new(RichText::new("Arquivos").color(if is_ssh {
+                        Palette::MUTED
+                    } else {
+                        Palette::DIM
+                    })),
+                );
+                if arq
+                    .on_hover_text(if is_ssh {
+                        "Transferência de arquivos (SFTP)"
+                    } else {
+                        "Disponível só em conexões SSH"
+                    })
+                    .clicked()
+                {
+                    app.files = Some(FileBrowser::new(&c));
+                }
             });
         });
     });
@@ -1189,6 +1288,216 @@ fn snippets_window(app: &mut JrcNexusApp, ctx: &egui::Context) -> Option<String>
         });
     app.show_snippets = open;
     send
+}
+
+/// Tamanho legível (B/KB/MB/GB).
+fn human_size(n: u64) -> String {
+    const U: [&str; 4] = ["B", "KB", "MB", "GB"];
+    let mut v = n as f64;
+    let mut i = 0;
+    while v >= 1024.0 && i < 3 {
+        v /= 1024.0;
+        i += 1;
+    }
+    if i == 0 {
+        format!("{n} B")
+    } else {
+        format!("{v:.1} {}", U[i])
+    }
+}
+
+/// Janela "Transferência de arquivos" (SFTP): envio à esquerda, navegador à direita.
+fn files_window(app: &mut JrcNexusApp, ctx: &egui::Context) {
+    if app.files.is_none() {
+        return;
+    }
+    let mut open = true;
+    let mut close = false;
+    let mut do_list: Option<String> = None;
+    let mut do_download: Option<(String, String)> = None; // (remoto, nome)
+    let mut do_upload = false;
+    let mut pick_file = false;
+
+    let screen = ctx.screen_rect();
+    {
+        let fb = app.files.as_mut().unwrap();
+        egui::Window::new(RichText::new("Transferência de arquivos").size(16.0).strong())
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .default_width(780.0)
+            .default_height(520.0)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(screen.center())
+            .show(ctx, |ui| {
+                ui.label(
+                    RichText::new(format!("{} · {}", fb.title, fb.endpoint))
+                        .size(12.0)
+                        .color(Palette::MUTED),
+                );
+                ui.add_space(6.0);
+                ui.columns(2, |cols| {
+                    // ---- Esquerda: enviar arquivo ----
+                    {
+                        let ui = &mut cols[0];
+                        ui.label(RichText::new("ENVIAR ARQUIVO").size(11.0).strong().color(Palette::MUTED));
+                        ui.add_space(6.0);
+                        if ui.button("Escolher arquivo...").clicked() {
+                            pick_file = true;
+                        }
+                        let sel = fb
+                            .local_file
+                            .as_ref()
+                            .and_then(|p| p.file_name())
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_else(|| "Nenhum arquivo selecionado".to_string());
+                        ui.label(RichText::new(sel).size(12.0).color(Palette::MUTED));
+                        ui.add_space(10.0);
+                        ui.label(RichText::new("Diretório remoto").size(12.0));
+                        let hint_dir = fb.path.clone();
+                        ui.add(
+                            egui::TextEdit::singleline(&mut fb.remote_dir)
+                                .hint_text(hint_dir)
+                                .desired_width(230.0),
+                        );
+                        ui.label(RichText::new("Vazio = pasta atual").size(10.0).color(Palette::DIM));
+                        ui.add_space(6.0);
+                        ui.label(RichText::new("Nome remoto").size(12.0));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut fb.remote_name)
+                                .hint_text("Usar o nome original")
+                                .desired_width(230.0),
+                        );
+                        ui.add_space(10.0);
+                        let can_send = fb.local_file.is_some();
+                        if ui
+                            .add_enabled(
+                                can_send,
+                                egui::Button::new(RichText::new("Enviar arquivo").color(Color32::WHITE))
+                                    .fill(Palette::ACCENT),
+                            )
+                            .clicked()
+                        {
+                            do_upload = true;
+                        }
+                    }
+                    // ---- Direita: navegador de diretório ----
+                    {
+                        let ui = &mut cols[1];
+                        ui.label(RichText::new("DIRETÓRIO ATUAL").size(11.0).strong().color(Palette::MUTED));
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(&mut fb.path_edit).desired_width(200.0));
+                            if ui.button("Ir").clicked() {
+                                do_list = Some(fb.path_edit.clone());
+                            }
+                            if ui.button("Subir").clicked() {
+                                do_list = Some(remote_parent(&fb.path));
+                            }
+                            if ui.button("Atualizar").clicked() {
+                                do_list = Some(fb.path.clone());
+                            }
+                        });
+                        ui.add_space(6.0);
+                        egui::ScrollArea::vertical()
+                            .max_height(360.0)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                for e in &fb.entries {
+                                    ui.horizontal(|ui| {
+                                        let (txt, col) = if e.is_dir {
+                                            (format!("{}/", e.name), Palette::ACCENT)
+                                        } else {
+                                            (e.name.clone(), Palette::TEXT)
+                                        };
+                                        ui.label(RichText::new(txt).monospace().size(12.0).color(col));
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if e.is_dir {
+                                                    if ui.button("Abrir").clicked() {
+                                                        do_list = Some(remote_join(&fb.path, &e.name));
+                                                    }
+                                                } else {
+                                                    if ui.button("Baixar").clicked() {
+                                                        do_download = Some((
+                                                            remote_join(&fb.path, &e.name),
+                                                            e.name.clone(),
+                                                        ));
+                                                    }
+                                                    ui.label(
+                                                        RichText::new(human_size(e.size))
+                                                            .size(11.0)
+                                                            .color(Palette::MUTED),
+                                                    );
+                                                }
+                                            },
+                                        );
+                                    });
+                                }
+                            });
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&fb.status).size(12.0).color(Palette::MUTED));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.button("Fechar").clicked() {
+                                    close = true;
+                                }
+                            });
+                        });
+                    }
+                });
+            });
+    }
+
+    // Aplica as ações fora do empréstimo da janela.
+    if pick_file {
+        if let Some(path) = rfd::FileDialog::new().pick_file() {
+            if let Some(fb) = &mut app.files {
+                fb.local_file = Some(path);
+            }
+        }
+    }
+    if let Some(path) = do_list {
+        if let Some(fb) = &app.files {
+            fb.session.list(path);
+        }
+    }
+    if let Some((remote, name)) = do_download {
+        if let Some(save) = rfd::FileDialog::new().set_file_name(name.as_str()).save_file() {
+            if let Some(fb) = &mut app.files {
+                fb.session.download(remote, save.to_string_lossy().to_string());
+                fb.status = "Baixando...".to_string();
+            }
+        }
+    }
+    if do_upload {
+        if let Some(fb) = &mut app.files {
+            if let Some(local) = fb.local_file.clone() {
+                let fname = local
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "arquivo".to_string());
+                let name = if fb.remote_name.trim().is_empty() {
+                    fname
+                } else {
+                    fb.remote_name.trim().to_string()
+                };
+                let dir = if fb.remote_dir.trim().is_empty() {
+                    fb.path.clone()
+                } else {
+                    fb.remote_dir.trim().to_string()
+                };
+                let remote = remote_join(&dir, &name);
+                fb.session.upload(local.to_string_lossy().to_string(), remote);
+                fb.status = "Enviando...".to_string();
+                fb.session.list(dir); // atualiza a lista após enviar
+            }
+        }
+    }
+    if close || !open {
+        app.files = None;
+    }
 }
 
 /// Porta padrão por protocolo (SSH 22, Telnet 23; Serial não usa porta TCP).

@@ -14,6 +14,8 @@ vte = "0.11"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "io-util", "time", "macros", "sync"] }
+# Diálogos nativos de arquivo (abrir/salvar) para a transferência SFTP. No Windows usa a WinAPI (sem build tools).
+rfd = "0.14"
 
 # Embute o ícone no .exe (Windows)
 [target.'cfg(windows)'.build-dependencies]
