@@ -13,11 +13,11 @@ vte = "0.11"
 # Persistência (serialização). O cofre DPAPI usa FFI direto (crypt32/kernel32), sem crate extra.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "io-util", "time", "macros", "sync"] }
 
 # Embute o ícone no .exe (Windows)
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "io-util", "time", "macros", "sync"] }
 
 [profile.release]
 opt-level = 2
