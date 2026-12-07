@@ -13,9 +13,9 @@ impl Palette {
     pub const CARD: Color32 = Color32::from_rgb(0x18, 0x1a, 0x2e); // cards escuros
     pub const CARD_HOVER: Color32 = Color32::from_rgb(0x1e, 0x21, 0x3a);
     pub const BORDER: Color32 = Color32::from_rgb(0x2a, 0x2e, 0x48);
-    pub const ACCENT: Color32 = Color32::from_rgb(0x7c, 0x6c, 0xf0); // roxo/índigo
-    pub const ACCENT_DARK: Color32 = Color32::from_rgb(0x2a, 0x25, 0x50); // fundo escuro de badge/chip roxo
-    pub const ACCENT_SOFT: Color32 = Color32::from_rgb(0x24, 0x1f, 0x48); // realce de seleção
+    pub const ACCENT: Color32 = Color32::from_rgb(0x3b, 0x82, 0xf6); // azul Nexus (em fundo escuro)
+    pub const ACCENT_DARK: Color32 = Color32::from_rgb(0x15, 0x28, 0x4a); // fundo escuro de badge/chip azul
+    pub const ACCENT_SOFT: Color32 = Color32::from_rgb(0x14, 0x26, 0x42); // realce de seleção
     pub const TEXT: Color32 = Color32::from_rgb(0xe6, 0xe8, 0xf4); // texto principal (quase branco)
     pub const MUTED: Color32 = Color32::from_rgb(0x8b, 0x90, 0xac);
     pub const DIM: Color32 = Color32::from_rgb(0x56, 0x5b, 0x78);
@@ -71,6 +71,15 @@ pub fn card() -> egui::Frame {
         .stroke(Stroke::new(1.0, Palette::BORDER))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::same(12))
+}
+
+/// Frame escuro para janelas (Arquivos, Snippets, formulário) — garante o fundo do tema.
+pub fn window_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(Palette::PANEL)
+        .stroke(Stroke::new(1.0, Palette::BORDER))
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(Margin::same(14))
 }
 
 /// Frame de painel/área.

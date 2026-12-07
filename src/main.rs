@@ -68,11 +68,11 @@ fn build_icon() -> egui::IconData {
                 continue;
             }
 
-            // Fundo roxo/índigo Nexus com leve gradiente vertical
+            // Fundo azul Nexus com leve gradiente vertical
             let g = (fy / s) * 26.0;
-            let mut rr = (0x7c as f32).clamp(0.0, 255.0);
-            let mut gg = (0x6c as f32 - g).clamp(0.0, 255.0);
-            let mut bb = (0xf0 as f32 - g).clamp(0.0, 255.0);
+            let mut rr = (0x3b as f32).clamp(0.0, 255.0);
+            let mut gg = (0x82 as f32 - g).clamp(0.0, 255.0);
+            let mut bb = (0xf6 as f32 - g).clamp(0.0, 255.0);
 
             // Glifo ">_" em branco
             let d_ch = dist_seg(fx, fy, p_top, p_mid).min(dist_seg(fx, fy, p_mid, p_bot));

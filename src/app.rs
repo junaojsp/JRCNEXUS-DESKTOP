@@ -480,6 +480,7 @@ fn form_window(app: &mut JrcNexusApp, ctx: &egui::Context) {
     let screen = ctx.screen_rect();
     egui::Window::new(RichText::new(title).size(16.0).strong())
         .open(&mut open)
+        .frame(theme::window_frame())
         .collapsible(false)
         .resizable(false)
         .pivot(egui::Align2::CENTER_CENTER)
@@ -1235,6 +1236,7 @@ fn snippets_window(app: &mut JrcNexusApp, ctx: &egui::Context) -> Option<String>
     let mut open = true;
     egui::Window::new(RichText::new("Snippets").size(16.0).strong())
         .open(&mut open)
+        .frame(theme::window_frame())
         .collapsible(false)
         .resizable(true)
         .default_width(420.0)
@@ -1323,6 +1325,7 @@ fn files_window(app: &mut JrcNexusApp, ctx: &egui::Context) {
         let fb = app.files.as_mut().unwrap();
         egui::Window::new(RichText::new("Transferência de arquivos").size(16.0).strong())
             .open(&mut open)
+            .frame(theme::window_frame())
             .collapsible(false)
             .resizable(true)
             .default_width(780.0)
