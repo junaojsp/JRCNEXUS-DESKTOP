@@ -824,12 +824,12 @@ fn draw_card(ui: &mut egui::Ui, c: &Connection, w: f32, h: f32) -> (bool, bool, 
                     ui.horizontal(|ui| {
                         match c.protocol {
                             Protocol::Telnet => {
-                                theme::badge(ui, "TELNET", Palette::AMBER, Color32::from_rgb(0xfb, 0xf0, 0xd5))
+                                theme::badge(ui, "TELNET", Palette::AMBER, Palette::AMBER_DARK)
                             }
                             _ => theme::badge(ui, c.protocol.label(), Palette::ACCENT, Palette::ACCENT_DARK),
                         }
                         if c.via_putty {
-                            theme::badge(ui, "PuTTY", Palette::MUTED, Color32::from_rgb(0xe8, 0xee, 0xf6));
+                            theme::badge(ui, "PuTTY", Palette::MUTED, Palette::CHIP);
                         }
                     });
                 });

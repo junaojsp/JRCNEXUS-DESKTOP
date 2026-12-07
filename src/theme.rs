@@ -1,38 +1,41 @@
-// Tema claro (azul Nexus) do JRCNEXUS Desktop.
-// Fundo azul claro, cards brancos com borda, acento azul. O terminal segue escuro
-// (melhor leitura), com cor de texto própria.
+// Tema escuro (índigo/roxo) do JRCNEXUS Desktop, próximo da referência (ManagerPro).
+// Fundo navy escuro, cards escuros com borda sutil, acento roxo. O terminal segue
+// escuro (melhor leitura), com cor de texto própria.
 
 use eframe::egui::{self, Color32, CornerRadius, Margin, Stroke};
 
 pub struct Palette;
 
 impl Palette {
-    pub const BG: Color32 = Color32::from_rgb(0xc7, 0xda, 0xf2); // fundo da área de conteúdo (azul claro)
-    pub const PANEL: Color32 = Color32::from_rgb(0xff, 0xff, 0xff); // topo
-    pub const SIDEBAR: Color32 = Color32::from_rgb(0xf4, 0xf8, 0xfe); // sidebar
-    pub const CARD: Color32 = Color32::from_rgb(0xff, 0xff, 0xff); // cards brancos
-    pub const CARD_HOVER: Color32 = Color32::from_rgb(0xee, 0xf5, 0xff);
-    pub const BORDER: Color32 = Color32::from_rgb(0xcc, 0xdc, 0xef);
-    pub const ACCENT: Color32 = Color32::from_rgb(0x2f, 0x7c, 0xf6); // azul Nexus
-    pub const ACCENT_DARK: Color32 = Color32::from_rgb(0xdc, 0xe9, 0xfd); // fundo claro de badge/chip
-    pub const ACCENT_SOFT: Color32 = Color32::from_rgb(0xd7, 0xe6, 0xff); // realce de seleção
-    pub const TEXT: Color32 = Color32::from_rgb(0x15, 0x23, 0x3a); // texto principal (navy)
-    pub const MUTED: Color32 = Color32::from_rgb(0x5c, 0x6b, 0x85);
-    pub const DIM: Color32 = Color32::from_rgb(0x9a, 0xa8, 0xbe);
-    pub const GREEN: Color32 = Color32::from_rgb(0x1f, 0x9d, 0x57);
-    pub const AMBER: Color32 = Color32::from_rgb(0xb7, 0x79, 0x1f);
+    pub const BG: Color32 = Color32::from_rgb(0x0e, 0x0f, 0x1a); // fundo da área de conteúdo (navy escuro)
+    pub const PANEL: Color32 = Color32::from_rgb(0x16, 0x18, 0x2b); // topo/painéis
+    pub const SIDEBAR: Color32 = Color32::from_rgb(0x12, 0x13, 0x22); // sidebar
+    pub const CARD: Color32 = Color32::from_rgb(0x18, 0x1a, 0x2e); // cards escuros
+    pub const CARD_HOVER: Color32 = Color32::from_rgb(0x1e, 0x21, 0x3a);
+    pub const BORDER: Color32 = Color32::from_rgb(0x2a, 0x2e, 0x48);
+    pub const ACCENT: Color32 = Color32::from_rgb(0x7c, 0x6c, 0xf0); // roxo/índigo
+    pub const ACCENT_DARK: Color32 = Color32::from_rgb(0x2a, 0x25, 0x50); // fundo escuro de badge/chip roxo
+    pub const ACCENT_SOFT: Color32 = Color32::from_rgb(0x24, 0x1f, 0x48); // realce de seleção
+    pub const TEXT: Color32 = Color32::from_rgb(0xe6, 0xe8, 0xf4); // texto principal (quase branco)
+    pub const MUTED: Color32 = Color32::from_rgb(0x8b, 0x90, 0xac);
+    pub const DIM: Color32 = Color32::from_rgb(0x56, 0x5b, 0x78);
+    pub const GREEN: Color32 = Color32::from_rgb(0x35, 0xd0, 0x8a);
+    pub const AMBER: Color32 = Color32::from_rgb(0xe0, 0xa4, 0x3a);
+    // Chips/badges em fundo escuro
+    pub const CHIP: Color32 = Color32::from_rgb(0x22, 0x26, 0x3c); // chip neutro (ex.: PuTTY)
+    pub const AMBER_DARK: Color32 = Color32::from_rgb(0x3a, 0x30, 0x14); // chip âmbar (ex.: TELNET)
     // Terminal (segue escuro)
-    pub const TERM_BG: Color32 = Color32::from_rgb(0x0b, 0x0f, 0x17);
+    pub const TERM_BG: Color32 = Color32::from_rgb(0x0a, 0x0b, 0x14);
     pub const TERM_FG: Color32 = Color32::from_rgb(0xd8, 0xe2, 0xf0);
     pub const TERM_PROMPT: Color32 = Color32::from_rgb(0x4a, 0xd0, 0x8a);
 }
 
 pub fn apply(ctx: &egui::Context) {
-    let mut v = egui::Visuals::light();
+    let mut v = egui::Visuals::dark();
     v.panel_fill = Palette::PANEL;
     v.window_fill = Palette::PANEL;
     v.faint_bg_color = Palette::CARD;
-    v.extreme_bg_color = Color32::WHITE;
+    v.extreme_bg_color = Color32::from_rgb(0x10, 0x11, 0x24); // fundo de campos de texto
     v.override_text_color = Some(Palette::TEXT);
 
     v.widgets.noninteractive.bg_fill = Palette::PANEL;
