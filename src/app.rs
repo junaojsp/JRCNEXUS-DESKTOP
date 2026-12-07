@@ -808,6 +808,31 @@ fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
     // Captura de teclado crua (estilo PuTTY), só quando não há formulário aberto.
     if app.form.is_none() {
         let mut keys: Vec<u8> = Vec::new();
+
+        // Consome as teclas que o egui usaria para navegar o foco (Tab e setas),
+        // para elas irem ao terminal em vez de "pular" para fora da janela.
+        ui.input_mut(|i| {
+            use egui::{Key, Modifiers};
+            if i.consume_key(Modifiers::NONE, Key::Tab) {
+                keys.push(b'\t');
+            }
+            if i.consume_key(Modifiers::SHIFT, Key::Tab) {
+                keys.extend_from_slice(b"\x1b[Z");
+            }
+            if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                keys.extend_from_slice(b"\x1b[A");
+            }
+            if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
+                keys.extend_from_slice(b"\x1b[B");
+            }
+            if i.consume_key(Modifiers::NONE, Key::ArrowRight) {
+                keys.extend_from_slice(b"\x1b[C");
+            }
+            if i.consume_key(Modifiers::NONE, Key::ArrowLeft) {
+                keys.extend_from_slice(b"\x1b[D");
+            }
+        });
+
         ui.input(|i| {
             for ev in &i.events {
                 match ev {
