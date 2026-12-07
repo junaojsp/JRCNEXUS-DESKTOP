@@ -166,6 +166,7 @@ pub struct JrcNexusApp {
     term: Term,
     session: Option<Session>,
     form: Option<ConnForm>,
+    focus_term: bool,
 }
 
 const TERM_COLS: usize = 120;
@@ -191,6 +192,7 @@ impl JrcNexusApp {
             term: Term::new(TERM_COLS, TERM_ROWS),
             session: None,
             form: None,
+            focus_term: false,
         }
     }
 
@@ -222,6 +224,7 @@ impl JrcNexusApp {
         // envia a senha no Telnet, então aqui mandamos ao detectar o prompt.
         if c.protocol == Protocol::Telnet {
             self.open = Some(idx);
+            self.focus_term = true;
             self.term = Term::new(TERM_COLS, TERM_ROWS);
             self.session = Some(Session::Telnet(TelnetSession::connect(
                 c.host.clone(),
@@ -240,6 +243,7 @@ impl JrcNexusApp {
 
         // Fallback: terminal embutido SSH (se o PuTTY não for encontrado na máquina).
         self.open = Some(idx);
+        self.focus_term = true;
         self.session = None;
         self.term = Term::new(TERM_COLS, TERM_ROWS);
 
@@ -808,31 +812,6 @@ fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
     // Captura de teclado crua (estilo PuTTY), só quando não há formulário aberto.
     if app.form.is_none() {
         let mut keys: Vec<u8> = Vec::new();
-
-        // Consome as teclas que o egui usaria para navegar o foco (Tab e setas),
-        // para elas irem ao terminal em vez de "pular" para fora da janela.
-        ui.input_mut(|i| {
-            use egui::{Key, Modifiers};
-            if i.consume_key(Modifiers::NONE, Key::Tab) {
-                keys.push(b'\t');
-            }
-            if i.consume_key(Modifiers::SHIFT, Key::Tab) {
-                keys.extend_from_slice(b"\x1b[Z");
-            }
-            if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
-                keys.extend_from_slice(b"\x1b[A");
-            }
-            if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
-                keys.extend_from_slice(b"\x1b[B");
-            }
-            if i.consume_key(Modifiers::NONE, Key::ArrowRight) {
-                keys.extend_from_slice(b"\x1b[C");
-            }
-            if i.consume_key(Modifiers::NONE, Key::ArrowLeft) {
-                keys.extend_from_slice(b"\x1b[D");
-            }
-        });
-
         ui.input(|i| {
             for ev in &i.events {
                 match ev {
@@ -866,7 +845,7 @@ fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
     }
 
     // Área do terminal — desenha a grade de tela do emulador.
-    egui::Frame::new()
+    let frame_out = egui::Frame::new()
         .fill(Palette::TERM_BG)
         .stroke(egui::Stroke::new(1.0, Palette::BORDER))
         .corner_radius(egui::CornerRadius::same(10))
@@ -879,6 +858,31 @@ fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
                     ui.label(RichText::new(app.term.render()).monospace().size(13.0).color(Palette::TERM_FG));
                 });
         });
+
+    // O terminal é um widget focável que "tranca" o Tab e as setas, para o egui não
+    // mover o foco da janela ao pressioná-las.
+    let term_id = egui::Id::new("jrcnexus_terminal");
+    let resp = ui.interact(frame_out.response.rect, term_id, egui::Sense::click());
+    if app.focus_term {
+        resp.request_focus();
+        app.focus_term = false;
+    }
+    if resp.clicked() {
+        resp.request_focus();
+    }
+    if resp.has_focus() {
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                term_id,
+                egui::EventFilter {
+                    tab: true,
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    escape: false,
+                },
+            );
+        });
+    }
 }
 
 /// Mapeia teclas especiais para os bytes que o terminal espera (setas, Enter, Esc, Ctrl+letra).
