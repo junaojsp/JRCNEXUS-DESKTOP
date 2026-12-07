@@ -1441,7 +1441,16 @@ fn files_window(app: &mut JrcNexusApp, ctx: &egui::Context) {
                             });
                         ui.add_space(4.0);
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(&fb.status).size(12.0).color(Palette::MUTED));
+                            let scol = if fb.status.starts_with("Erro") {
+                                Palette::AMBER
+                            } else if fb.status.starts_with("Enviado")
+                                || fb.status.starts_with("Baixado")
+                            {
+                                Palette::GREEN
+                            } else {
+                                Palette::MUTED
+                            };
+                            ui.label(RichText::new(&fb.status).size(12.0).strong().color(scol));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if ui.button("Fechar").clicked() {
                                     close = true;

@@ -305,8 +305,9 @@ impl Sftp {
         Ok(())
     }
 
-    async fn upload(&mut self, local: &str, remote: &str) -> Result<(), BErr> {
+    async fn upload(&mut self, local: &str, remote: &str) -> Result<u64, BErr> {
         let data = std::fs::read(local)?;
+        let total = data.len() as u64;
         let id = self.next_id();
         let mut p = Vec::new();
         put_u32(&mut p, id);
@@ -349,7 +350,7 @@ impl Sftp {
             offset += chunk.len() as u64;
         }
         let _ = self.close(&handle).await;
-        Ok(())
+        Ok(total)
     }
 }
 
@@ -429,8 +430,8 @@ async fn run(
             FtpCmd::Upload { local, remote } => {
                 let _ = tx.send(FtpMsg::Status(format!("Enviando para {remote}...")));
                 match sftp.upload(&local, &remote).await {
-                    Ok(()) => {
-                        let _ = tx.send(FtpMsg::Status(format!("Enviado: {remote}")));
+                    Ok(n) => {
+                        let _ = tx.send(FtpMsg::Status(format!("Enviado: {remote} ({n} bytes)")));
                     }
                     Err(e) => {
                         let _ = tx.send(FtpMsg::Error(format!("Enviar {remote}: {e}")));
