@@ -852,7 +852,7 @@ fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
                 .auto_shrink([false, false])
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
-                    ui.label(RichText::new(app.term.render()).monospace().size(13.0).color(Palette::TERM_FG));
+                    ui.label(term_layout(&app.term));
                 });
         });
 
@@ -951,6 +951,38 @@ fn launch_putty(c: &Connection) -> bool {
         }
     }
     false
+}
+
+/// Monta o conteúdo do terminal como texto colorido (uma seção por trecho de cor).
+fn term_layout(term: &Term) -> egui::text::LayoutJob {
+    use egui::text::{LayoutJob, TextFormat};
+    use egui::FontId;
+
+    let font = FontId::monospace(13.0);
+    let default_fg = Palette::TERM_FG;
+    let mut job = LayoutJob::default();
+
+    for (li, line) in term.runs().iter().enumerate() {
+        if li > 0 {
+            job.append(
+                "\n",
+                0.0,
+                TextFormat { font_id: font.clone(), color: default_fg, ..Default::default() },
+            );
+        }
+        for run in line {
+            let color = run
+                .fg
+                .map(|(r, g, b)| Color32::from_rgb(r, g, b))
+                .unwrap_or(default_fg);
+            let mut fmt = TextFormat { font_id: font.clone(), color, ..Default::default() };
+            if let Some((r, g, b)) = run.bg {
+                fmt.background = Color32::from_rgb(r, g, b);
+            }
+            job.append(&run.text, 0.0, fmt);
+        }
+    }
+    job
 }
 
 fn banner_echo(c: &Connection) -> String {
