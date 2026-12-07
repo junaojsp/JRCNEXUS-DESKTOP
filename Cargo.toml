@@ -1,6 +1,6 @@
 [package]
 name = "jrcnexus-desktop"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 description = "JRCNEXUS Desktop - cliente multi-protocolo de acesso a equipamentos (egui)"
 
