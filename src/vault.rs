@@ -1,6 +1,7 @@
 // Cofre do JRCNEXUS Desktop via DPAPI do Windows.
 // As conexões (com usuário/senha) são salvas em disco cifradas pela conta do Windows
 // (CryptProtectData/CryptUnprotectData). Sem senha-mestra: abre sozinho na mesma conta.
+// Usa FFI direto para crypt32/kernel32 (não depende de crates extras).
 
 use serde::{Deserialize, Serialize};
 
@@ -41,18 +42,55 @@ pub fn load() -> Result<Vec<Connection>, String> {
     Ok(store.connections)
 }
 
+// ---- DPAPI via FFI direto (Windows) ----
+
+#[cfg(windows)]
+#[repr(C)]
+struct DataBlob {
+    cb_data: u32,
+    pb_data: *mut u8,
+}
+
+#[cfg(windows)]
+#[link(name = "crypt32")]
+extern "system" {
+    fn CryptProtectData(
+        p_data_in: *const DataBlob,
+        sz_data_descr: *const u16,
+        p_optional_entropy: *const DataBlob,
+        pv_reserved: *const core::ffi::c_void,
+        p_prompt_struct: *const core::ffi::c_void,
+        dw_flags: u32,
+        p_data_out: *mut DataBlob,
+    ) -> i32;
+
+    fn CryptUnprotectData(
+        p_data_in: *const DataBlob,
+        pp_sz_data_descr: *mut *mut u16,
+        p_optional_entropy: *const DataBlob,
+        pv_reserved: *const core::ffi::c_void,
+        p_prompt_struct: *const core::ffi::c_void,
+        dw_flags: u32,
+        p_data_out: *mut DataBlob,
+    ) -> i32;
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn LocalFree(h_mem: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+}
+
 #[cfg(windows)]
 fn protect(data: &[u8]) -> Result<Vec<u8>, String> {
-    use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CRYPT_INTEGER_BLOB};
-    use windows_sys::Win32::System::Memory::LocalFree;
     unsafe {
-        let in_blob = CRYPT_INTEGER_BLOB {
-            cbData: data.len() as u32,
-            pbData: data.as_ptr() as *mut u8,
+        let in_blob = DataBlob {
+            cb_data: data.len() as u32,
+            pb_data: data.as_ptr() as *mut u8,
         };
-        let mut out_blob = CRYPT_INTEGER_BLOB {
-            cbData: 0,
-            pbData: std::ptr::null_mut(),
+        let mut out_blob = DataBlob {
+            cb_data: 0,
+            pb_data: std::ptr::null_mut(),
         };
         let ok = CryptProtectData(
             &in_blob,
@@ -66,24 +104,22 @@ fn protect(data: &[u8]) -> Result<Vec<u8>, String> {
         if ok == 0 {
             return Err("CryptProtectData falhou".to_string());
         }
-        let out = std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize).to_vec();
-        LocalFree(out_blob.pbData as *mut core::ffi::c_void);
+        let out = std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize).to_vec();
+        LocalFree(out_blob.pb_data as *mut core::ffi::c_void);
         Ok(out)
     }
 }
 
 #[cfg(windows)]
 fn unprotect(data: &[u8]) -> Result<Vec<u8>, String> {
-    use windows_sys::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB};
-    use windows_sys::Win32::System::Memory::LocalFree;
     unsafe {
-        let in_blob = CRYPT_INTEGER_BLOB {
-            cbData: data.len() as u32,
-            pbData: data.as_ptr() as *mut u8,
+        let in_blob = DataBlob {
+            cb_data: data.len() as u32,
+            pb_data: data.as_ptr() as *mut u8,
         };
-        let mut out_blob = CRYPT_INTEGER_BLOB {
-            cbData: 0,
-            pbData: std::ptr::null_mut(),
+        let mut out_blob = DataBlob {
+            cb_data: 0,
+            pb_data: std::ptr::null_mut(),
         };
         let ok = CryptUnprotectData(
             &in_blob,
@@ -97,8 +133,8 @@ fn unprotect(data: &[u8]) -> Result<Vec<u8>, String> {
         if ok == 0 {
             return Err("CryptUnprotectData falhou".to_string());
         }
-        let out = std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize).to_vec();
-        LocalFree(out_blob.pbData as *mut core::ffi::c_void);
+        let out = std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize).to_vec();
+        LocalFree(out_blob.pb_data as *mut core::ffi::c_void);
         Ok(out)
     }
 }
