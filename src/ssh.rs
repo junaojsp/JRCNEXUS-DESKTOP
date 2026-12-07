@@ -15,6 +15,7 @@ pub enum TermMsg {
 pub struct SshSession {
     rx: Receiver<TermMsg>,
     tx_in: Sender<Vec<u8>>,
+    tx_resize: Sender<(u16, u16)>,
     closed: bool,
 }
 
@@ -22,6 +23,7 @@ impl SshSession {
     pub fn connect(host: String, port: u16, user: String, password: String) -> Self {
         let (tx_out, rx) = channel::<TermMsg>();
         let (tx_in, rx_in) = channel::<Vec<u8>>();
+        let (tx_resize, rx_resize) = channel::<(u16, u16)>();
 
         thread::spawn(move || {
             let rt = match tokio::runtime::Builder::new_multi_thread()
@@ -35,13 +37,17 @@ impl SshSession {
                     return;
                 }
             };
-            let result = rt.block_on(run(host, port, user, password, tx_out.clone(), rx_in));
+            let result = rt.block_on(run(host, port, user, password, tx_out.clone(), rx_in, rx_resize));
             if let Err(e) = result {
                 let _ = tx_out.send(TermMsg::Closed(format!("Erro: {e}")));
             }
         });
 
-        Self { rx, tx_in, closed: false }
+        Self { rx, tx_in, tx_resize, closed: false }
+    }
+
+    pub fn resize(&self, cols: u16, rows: u16) {
+        let _ = self.tx_resize.send((cols, rows));
     }
 
     /// Consome todas as mensagens pendentes (chamado a cada frame pela UI).
@@ -72,6 +78,7 @@ async fn run(
     password: String,
     tx: Sender<TermMsg>,
     rx_in: Receiver<Vec<u8>>,
+    rx_resize: Receiver<(u16, u16)>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let _ = tx.send(TermMsg::Info(format!("Conectando a {host}:{port}...")));
 
@@ -122,6 +129,15 @@ async fn run(
     let _ = tx.send(TermMsg::Info("Conectado.".into()));
 
     loop {
+        // Aplica redimensionamentos pendentes (avisa o servidor).
+        while let Ok((cols, rows)) = rx_resize.try_recv() {
+            let _ = session.window_change(&makiko::WindowChange {
+                width: cols as u32,
+                height: rows as u32,
+                width_px: 0,
+                height_px: 0,
+            });
+        }
         // Envia o que o usuário digitou desde o último ciclo.
         while let Ok(data) = rx_in.try_recv() {
             let _ = session.send_stdin(bytes::Bytes::from(data)).await;

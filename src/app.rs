@@ -209,7 +209,8 @@ impl JrcNexusApp {
                 TermMsg::Closed(c) => self.term.feed_str(&format!("\r\n[ {c} ]\r\n")),
             }
         }
-        if self.ssh.is_some() {
+        // Mantém a tela do terminal repintando (entrada responsiva, saída em streaming).
+        if self.open.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
     }
@@ -745,6 +746,20 @@ fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
     }
 
     ui.add_space(10.0);
+
+    // Ajusta o tamanho do terminal à área disponível (e avisa o servidor).
+    let font = egui::FontId::monospace(13.0);
+    let char_w = ui.fonts(|f| f.glyph_width(&font, 'M')).max(1.0);
+    let line_h = ui.fonts(|f| f.row_height(&font)).max(1.0);
+    let avail = ui.available_size();
+    let cols = (((avail.x - 36.0) / char_w).floor() as i32).max(20) as usize;
+    let rows = (((avail.y - 36.0) / line_h).floor() as i32).max(6) as usize;
+    if (cols, rows) != app.term.size() {
+        app.term.resize(cols, rows);
+        if let Some(s) = &app.ssh {
+            s.resize(cols as u16, rows as u16);
+        }
+    }
 
     // Captura de teclado crua (estilo PuTTY), só quando não há formulário aberto.
     if app.form.is_none() {

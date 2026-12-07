@@ -154,6 +154,30 @@ impl Term {
         self.feed(s.as_bytes());
     }
 
+    pub fn size(&self) -> (usize, usize) {
+        (self.screen.cols, self.screen.rows)
+    }
+
+    /// Redimensiona a grade, preservando o conteúdo que couber.
+    pub fn resize(&mut self, cols: usize, rows: usize) {
+        let cols = cols.max(20);
+        let rows = rows.max(4);
+        if cols == self.screen.cols && rows == self.screen.rows {
+            return;
+        }
+        let mut cells = vec![vec![' '; cols]; rows];
+        for y in 0..rows.min(self.screen.rows) {
+            for x in 0..cols.min(self.screen.cols) {
+                cells[y][x] = self.screen.cells[y][x];
+            }
+        }
+        self.screen.cells = cells;
+        self.screen.cols = cols;
+        self.screen.rows = rows;
+        self.screen.cx = self.screen.cx.min(cols - 1);
+        self.screen.cy = self.screen.cy.min(rows - 1);
+    }
+
     /// Conteúdo da tela como texto (linhas), para desenhar no egui.
     pub fn render(&self) -> String {
         let mut lines: Vec<String> = self
