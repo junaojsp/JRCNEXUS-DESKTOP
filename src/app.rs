@@ -5,9 +5,43 @@ use eframe::egui::{self, Color32, RichText, Sense};
 
 use crate::model::{self, AuthMethod, Connection, Protocol};
 use crate::ssh::{SshSession, TermMsg};
+use crate::telnet::TelnetSession;
 use crate::term::Term;
 use crate::theme::{self, Palette};
 use crate::vault;
+
+/// Sessão ativa do terminal embutido: SSH (makiko) ou Telnet (TCP com auto-login).
+enum Session {
+    Ssh(SshSession),
+    Telnet(TelnetSession),
+}
+
+impl Session {
+    fn drain(&mut self) -> Vec<TermMsg> {
+        match self {
+            Session::Ssh(s) => s.drain(),
+            Session::Telnet(t) => t.drain(),
+        }
+    }
+    fn send_input(&self, data: &[u8]) {
+        match self {
+            Session::Ssh(s) => s.send_input(data),
+            Session::Telnet(t) => t.send_input(data),
+        }
+    }
+    fn is_closed(&self) -> bool {
+        match self {
+            Session::Ssh(s) => s.is_closed(),
+            Session::Telnet(t) => t.is_closed(),
+        }
+    }
+    fn resize(&self, cols: u16, rows: u16) {
+        match self {
+            Session::Ssh(s) => s.resize(cols, rows),
+            Session::Telnet(t) => t.resize(cols, rows),
+        }
+    }
+}
 
 /// Estado do formulário de Nova conexão / Editar conexão.
 struct ConnForm {
@@ -130,7 +164,7 @@ pub struct JrcNexusApp {
     open: Option<usize>, // conexão aberta na tela de terminal
     server_mode: bool,   // false = Local
     term: Term,
-    ssh: Option<SshSession>,
+    session: Option<Session>,
     form: Option<ConnForm>,
 }
 
@@ -155,7 +189,7 @@ impl JrcNexusApp {
             open: None,
             server_mode: false,
             term: Term::new(TERM_COLS, TERM_ROWS),
-            ssh: None,
+            session: None,
             form: None,
         }
     }
@@ -184,24 +218,38 @@ impl JrcNexusApp {
     fn open_session(&mut self, idx: usize) {
         let c = self.connections[idx].clone();
 
-        // PuTTY é o padrão para todos os equipamentos: lida com cripto legada e
-        // keyboard-interactive (switches Huawei, OLT, roteadores). Abre já com usuário/senha.
-        if launch_putty(&c) {
-            return; // permanece na tela de conexões; o PuTTY abre em janela própria
-        }
-
-        // Fallback: terminal embutido (se o PuTTY não for encontrado na máquina).
-        self.open = Some(idx);
-        self.ssh = None;
-        self.term = Term::new(TERM_COLS, TERM_ROWS);
-
-        if c.protocol == Protocol::Ssh && !c.user.trim().is_empty() {
-            self.ssh = Some(SshSession::connect(
+        // Telnet: terminal embutido com auto-login (usuário + senha). O PuTTY não
+        // envia a senha no Telnet, então aqui mandamos ao detectar o prompt.
+        if c.protocol == Protocol::Telnet {
+            self.open = Some(idx);
+            self.term = Term::new(TERM_COLS, TERM_ROWS);
+            self.session = Some(Session::Telnet(TelnetSession::connect(
                 c.host.clone(),
                 c.port,
                 c.user.clone(),
                 c.password.clone(),
-            ));
+            )));
+            return;
+        }
+
+        // Demais (SSH): PuTTY é o padrão — lida com cripto legada e keyboard-interactive
+        // (switches Huawei, OLT, roteadores). Abre já com usuário/senha.
+        if launch_putty(&c) {
+            return; // permanece na tela de conexões; o PuTTY abre em janela própria
+        }
+
+        // Fallback: terminal embutido SSH (se o PuTTY não for encontrado na máquina).
+        self.open = Some(idx);
+        self.session = None;
+        self.term = Term::new(TERM_COLS, TERM_ROWS);
+
+        if c.protocol == Protocol::Ssh && !c.user.trim().is_empty() {
+            self.session = Some(Session::Ssh(SshSession::connect(
+                c.host.clone(),
+                c.port,
+                c.user.clone(),
+                c.password.clone(),
+            )));
         } else {
             self.term.feed_str(&banner_echo(&c));
         }
@@ -209,12 +257,12 @@ impl JrcNexusApp {
 
     fn close_session(&mut self) {
         self.open = None;
-        self.ssh = None; // encerra a thread SSH
+        self.session = None; // encerra a thread da sessão
         self.term = Term::new(TERM_COLS, TERM_ROWS);
     }
 
     fn drain_ssh(&mut self, ctx: &egui::Context) {
-        let msgs = self.ssh.as_mut().map(|s| s.drain()).unwrap_or_default();
+        let msgs = self.session.as_mut().map(|s| s.drain()).unwrap_or_default();
         for m in msgs {
             match m {
                 TermMsg::Data(d) => self.term.feed(&d),
@@ -225,7 +273,7 @@ impl JrcNexusApp {
         // Responde consultas do terminal (cursor/atributos) pro servidor não travar esperando.
         let replies = self.term.take_replies();
         if !replies.is_empty() {
-            if let Some(s) = &self.ssh {
+            if let Some(s) = &self.session {
                 s.send_input(&replies);
             }
         }
@@ -701,8 +749,8 @@ fn group_card(ui: &mut egui::Ui, icon: GIcon, title: &str, subtitle: &str, selec
 
 fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
     let c = app.connections[idx].clone();
-    let has_ssh = app.ssh.is_some();
-    let connected = app.ssh.as_ref().map(|s| !s.is_closed()).unwrap_or(false);
+    let has_ssh = app.session.is_some();
+    let connected = app.session.as_ref().map(|s| !s.is_closed()).unwrap_or(false);
     let (dot, status, status_color) = if !has_ssh {
         ("○", "Eco local", Palette::MUTED)
     } else if connected {
@@ -752,7 +800,7 @@ fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
     let rows = (((avail.y - 36.0) / line_h).floor() as i32).max(6) as usize;
     if (cols, rows) != app.term.size() {
         app.term.resize(cols, rows);
-        if let Some(s) = &app.ssh {
+        if let Some(s) = &app.session {
             s.resize(cols as u16, rows as u16);
         }
     }
@@ -775,7 +823,7 @@ fn terminal_view(app: &mut JrcNexusApp, ui: &mut egui::Ui, idx: usize) {
             }
         });
         if !keys.is_empty() {
-            if let Some(s) = &app.ssh {
+            if let Some(s) = &app.session {
                 s.send_input(&keys);
             } else {
                 // Eco local: mostra o que foi digitado.

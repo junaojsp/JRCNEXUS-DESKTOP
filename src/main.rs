@@ -9,6 +9,7 @@ use eframe::egui;
 mod app;
 mod model;
 mod ssh;
+mod telnet;
 mod term;
 mod theme;
 mod vault;
