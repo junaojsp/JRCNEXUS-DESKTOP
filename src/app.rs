@@ -176,12 +176,18 @@ impl JrcNexusApp {
 
     fn open_session(&mut self, idx: usize) {
         let c = self.connections[idx].clone();
+
+        // "Acessar via: PuTTY": abre o PuTTY externo já com usuário/senha do card.
+        if c.via_putty && launch_putty(&c) {
+            return; // permanece na tela de conexões; o PuTTY abre em janela própria
+        }
+
+        // Terminal embutido.
         self.open = Some(idx);
         self.ssh = None;
         self.term = Term::new(TERM_COLS, TERM_ROWS);
 
         if c.protocol == Protocol::Ssh && !c.user.trim().is_empty() {
-            // Conexão SSH real via makiko.
             self.ssh = Some(SshSession::connect(
                 c.host.clone(),
                 c.port,
@@ -189,7 +195,6 @@ impl JrcNexusApp {
                 c.password.clone(),
             ));
         } else {
-            // Sem credencial (ou Telnet/Serial): modo eco local.
             self.term.feed_str(&banner_echo(&c));
         }
     }
@@ -218,7 +223,7 @@ impl JrcNexusApp {
         }
         // Mantém a tela do terminal repintando (entrada responsiva, saída em streaming).
         if self.open.is_some() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(30));
+            ctx.request_repaint();
         }
     }
 
@@ -847,6 +852,43 @@ fn key_to_bytes(key: egui::Key, m: &egui::Modifiers) -> Option<Vec<u8>> {
         }
     };
     Some(v)
+}
+
+/// Abre a conexão no PuTTY externo, já logado com o usuário/senha do card.
+/// Tenta o PuTTY do PATH e os caminhos padrão de instalação no Windows.
+fn launch_putty(c: &Connection) -> bool {
+    use std::process::Command;
+    let candidates = [
+        "putty",
+        r"C:\Program Files\PuTTY\putty.exe",
+        r"C:\Program Files (x86)\PuTTY\putty.exe",
+    ];
+    for exe in candidates {
+        let mut cmd = Command::new(exe);
+        match c.protocol {
+            Protocol::Ssh => {
+                let target = if c.user.trim().is_empty() {
+                    c.host.clone()
+                } else {
+                    format!("{}@{}", c.user.trim(), c.host)
+                };
+                cmd.arg("-ssh").arg(target).arg("-P").arg(c.port.to_string());
+                if !c.password.is_empty() {
+                    cmd.arg("-pw").arg(&c.password);
+                }
+            }
+            Protocol::Telnet => {
+                cmd.arg("-telnet").arg(&c.host).arg("-P").arg(c.port.to_string());
+            }
+            Protocol::Serial => {
+                cmd.arg("-serial").arg(&c.host);
+            }
+        }
+        if cmd.spawn().is_ok() {
+            return true;
+        }
+    }
+    false
 }
 
 fn banner_echo(c: &Connection) -> String {

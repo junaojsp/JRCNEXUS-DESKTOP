@@ -128,8 +128,31 @@ async fn run(
     session.shell()?;
     let _ = tx.send(TermMsg::Info("Conectado.".into()));
 
+    let session = std::sync::Arc::new(session);
+
+    // Tarefa dedicada: lê a saída do servidor e manda pra UI num fluxo contínuo,
+    // sem depender do ciclo de digitação (evita travar).
+    let tx_read = tx.clone();
+    tokio::spawn(async move {
+        loop {
+            match session_rx.recv().await {
+                Ok(Some(makiko::SessionEvent::StdoutData(d))) => {
+                    let _ = tx_read.send(TermMsg::Data(d.to_vec()));
+                }
+                Ok(Some(makiko::SessionEvent::StderrData(d))) => {
+                    let _ = tx_read.send(TermMsg::Data(d.to_vec()));
+                }
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => {
+                    let _ = tx_read.send(TermMsg::Closed("Sessão encerrada.".into()));
+                    break;
+                }
+            }
+        }
+    });
+
+    // Loop principal: envia teclas e redimensionamentos.
     loop {
-        // Aplica redimensionamentos pendentes (avisa o servidor).
         while let Ok((cols, rows)) = rx_resize.try_recv() {
             let _ = session.window_change(&makiko::WindowChange {
                 width: cols as u32,
@@ -138,28 +161,18 @@ async fn run(
                 height_px: 0,
             });
         }
-        // Envia o que o usuário digitou desde o último ciclo.
-        while let Ok(data) = rx_in.try_recv() {
-            let _ = session.send_stdin(bytes::Bytes::from(data)).await;
-        }
-
-        tokio::select! {
-            ev = session_rx.recv() => {
-                match ev {
-                    Ok(Some(makiko::SessionEvent::StdoutData(data))) => {
-                        let _ = tx.send(TermMsg::Data(data.to_vec()));
-                    }
-                    Ok(Some(makiko::SessionEvent::StderrData(data))) => {
-                        let _ = tx.send(TermMsg::Data(data.to_vec()));
-                    }
-                    Ok(Some(_)) => {}
-                    Ok(None) | Err(_) => break,
+        match rx_in.try_recv() {
+            Ok(data) => {
+                if session.send_stdin(bytes::Bytes::from(data)).await.is_err() {
+                    break;
                 }
             }
-            _ = tokio::time::sleep(Duration::from_millis(25)) => {}
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                tokio::time::sleep(Duration::from_millis(8)).await;
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
         }
     }
 
-    let _ = tx.send(TermMsg::Closed("Sessão encerrada.".into()));
     Ok(())
 }
