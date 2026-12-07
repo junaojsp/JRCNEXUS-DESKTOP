@@ -7,8 +7,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::Connection;
 
+/// Versão do formato do cofre. Usada para migrações automáticas.
+const SCHEMA_CURRENT: u32 = 1;
+
 #[derive(Serialize, Deserialize)]
 struct Store {
+    #[serde(default)]
+    schema: u32,
     connections: Vec<Connection>,
 }
 
@@ -27,6 +32,7 @@ pub fn exists() -> bool {
 /// Cifra (DPAPI) e grava as conexões.
 pub fn save(conns: &[Connection]) -> Result<(), String> {
     let store = Store {
+        schema: SCHEMA_CURRENT,
         connections: conns.to_vec(),
     };
     let plaintext = serde_json::to_vec(&store).map_err(|e| e.to_string())?;
@@ -39,7 +45,18 @@ pub fn load() -> Result<Vec<Connection>, String> {
     let ciphertext = std::fs::read(vault_path()).map_err(|e| e.to_string())?;
     let plaintext = unprotect(&ciphertext)?;
     let store: Store = serde_json::from_slice(&plaintext).map_err(|e| e.to_string())?;
-    Ok(store.connections)
+    let mut connections = store.connections;
+    if store.schema < SCHEMA_CURRENT {
+        // Migração v1: conexões antigas nasciam marcadas como "PuTTY". Agora o padrão
+        // é o terminal embutido do app, então viramos todas para "Direto" uma única
+        // vez e regravamos (preservando usuário/senha). Quem precisar de PuTTY
+        // (switches Huawei, roteadores) remarca na edição — e a escolha passa a valer.
+        for c in connections.iter_mut() {
+            c.via_putty = false;
+        }
+        let _ = save(&connections);
+    }
+    Ok(connections)
 }
 
 // ---- DPAPI via FFI direto (Windows) ----
