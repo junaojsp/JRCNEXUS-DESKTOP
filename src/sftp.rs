@@ -105,7 +105,9 @@ const FXF_WRITE: u32 = 0x2;
 const FXF_CREAT: u32 = 0x8;
 const FXF_TRUNC: u32 = 0x10;
 
-const CHUNK: usize = 32768;
+// Bloco de leitura/escrita. Mantido abaixo do tamanho máximo do canal SSH (32768),
+// contando o cabeçalho do pacote SFTP, para a escrita não estourar e falhar.
+const CHUNK: usize = 16384;
 
 struct Sftp {
     session: makiko::Session,

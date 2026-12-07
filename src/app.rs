@@ -1494,7 +1494,8 @@ fn files_window(app: &mut JrcNexusApp, ctx: &egui::Context) {
                 let remote = remote_join(&dir, &name);
                 fb.session.upload(local.to_string_lossy().to_string(), remote);
                 fb.status = "Enviando...".to_string();
-                fb.session.list(dir); // atualiza a lista após enviar
+                // Não atualiza a lista automaticamente aqui: assim a mensagem de
+                // resultado ("Enviado: ..." ou "Erro: ...") fica visível. Use "Atualizar".
             }
         }
     }
