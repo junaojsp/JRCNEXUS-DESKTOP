@@ -41,7 +41,7 @@ impl ConnForm {
             host: String::new(),
             port: "22".to_string(),
             user: String::new(),
-            via_putty: false,
+            via_putty: true,
             auth: AuthMethod::SenhaOuChave,
             password: String::new(),
             ssh_key: String::new(),
@@ -184,12 +184,13 @@ impl JrcNexusApp {
     fn open_session(&mut self, idx: usize) {
         let c = self.connections[idx].clone();
 
-        // "Acessar via: PuTTY": abre o PuTTY externo já com usuário/senha do card.
-        if c.via_putty && launch_putty(&c) {
+        // PuTTY é o padrão para todos os equipamentos: lida com cripto legada e
+        // keyboard-interactive (switches Huawei, OLT, roteadores). Abre já com usuário/senha.
+        if launch_putty(&c) {
             return; // permanece na tela de conexões; o PuTTY abre em janela própria
         }
 
-        // Terminal embutido.
+        // Fallback: terminal embutido (se o PuTTY não for encontrado na máquina).
         self.open = Some(idx);
         self.ssh = None;
         self.term = Term::new(TERM_COLS, TERM_ROWS);
