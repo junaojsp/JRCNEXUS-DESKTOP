@@ -75,7 +75,7 @@ impl ConnForm {
             host: String::new(),
             port: "22".to_string(),
             user: String::new(),
-            via_putty: true,
+            via_putty: false,
             auth: AuthMethod::SenhaOuChave,
             password: String::new(),
             ssh_key: String::new(),
@@ -220,42 +220,39 @@ impl JrcNexusApp {
     fn open_session(&mut self, idx: usize) {
         let c = self.connections[idx].clone();
 
-        // Telnet: terminal embutido com auto-login (usuário + senha). O PuTTY não
-        // envia a senha no Telnet, então aqui mandamos ao detectar o prompt.
-        if c.protocol == Protocol::Telnet {
-            self.open = Some(idx);
-            self.focus_term = true;
-            self.term = Term::new(TERM_COLS, TERM_ROWS);
-            self.session = Some(Session::Telnet(TelnetSession::connect(
-                c.host.clone(),
-                c.port,
-                c.user.clone(),
-                c.password.clone(),
-            )));
+        // "Acessar via: PuTTY" abre o PuTTY externo (ideal para a cripto legada dos
+        // switches Huawei/roteadores). Telnet nunca usa PuTTY, pois ele não envia a
+        // senha automática no Telnet.
+        if c.via_putty && c.protocol != Protocol::Telnet && launch_putty(&c) {
             return;
         }
 
-        // Demais (SSH): PuTTY é o padrão — lida com cripto legada e keyboard-interactive
-        // (switches Huawei, OLT, roteadores). Abre já com usuário/senha.
-        if launch_putty(&c) {
-            return; // permanece na tela de conexões; o PuTTY abre em janela própria
-        }
-
-        // Fallback: terminal embutido SSH (se o PuTTY não for encontrado na máquina).
+        // Terminal embutido (dentro do app), com auto-login.
         self.open = Some(idx);
         self.focus_term = true;
         self.session = None;
         self.term = Term::new(TERM_COLS, TERM_ROWS);
 
-        if c.protocol == Protocol::Ssh && !c.user.trim().is_empty() {
-            self.session = Some(Session::Ssh(SshSession::connect(
-                c.host.clone(),
-                c.port,
-                c.user.clone(),
-                c.password.clone(),
-            )));
-        } else {
-            self.term.feed_str(&banner_echo(&c));
+        match c.protocol {
+            Protocol::Telnet => {
+                self.session = Some(Session::Telnet(TelnetSession::connect(
+                    c.host.clone(),
+                    c.port,
+                    c.user.clone(),
+                    c.password.clone(),
+                )));
+            }
+            Protocol::Ssh if !c.user.trim().is_empty() => {
+                self.session = Some(Session::Ssh(SshSession::connect(
+                    c.host.clone(),
+                    c.port,
+                    c.user.clone(),
+                    c.password.clone(),
+                )));
+            }
+            _ => {
+                self.term.feed_str(&banner_echo(&c));
+            }
         }
     }
 
