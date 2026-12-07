@@ -209,6 +209,13 @@ impl JrcNexusApp {
                 TermMsg::Closed(c) => self.term.feed_str(&format!("\r\n[ {c} ]\r\n")),
             }
         }
+        // Responde consultas do terminal (cursor/atributos) pro servidor não travar esperando.
+        let replies = self.term.take_replies();
+        if !replies.is_empty() {
+            if let Some(s) = &self.ssh {
+                s.send_input(&replies);
+            }
+        }
         // Mantém a tela do terminal repintando (entrada responsiva, saída em streaming).
         if self.open.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(30));

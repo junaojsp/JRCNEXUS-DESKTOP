@@ -10,6 +10,8 @@ pub struct Screen {
     pub cells: Vec<Vec<char>>,
     pub cx: usize,
     pub cy: usize,
+    // Respostas que o terminal deve mandar de volta ao servidor (consultas de cursor/atributos).
+    pub replies: Vec<u8>,
 }
 
 impl Screen {
@@ -20,6 +22,7 @@ impl Screen {
             cells: vec![vec![' '; cols]; rows],
             cx: 0,
             cy: 0,
+            replies: Vec::new(),
         }
     }
 
@@ -126,6 +129,20 @@ impl Perform for Screen {
                     }
                 }
             },
+            // Consultas que o programa espera resposta (senão ele trava):
+            'n' => match first {
+                6 => {
+                    // Device Status Report: posição do cursor.
+                    let r = format!("\x1b[{};{}R", self.cy + 1, self.cx + 1);
+                    self.replies.extend_from_slice(r.as_bytes());
+                }
+                5 => self.replies.extend_from_slice(b"\x1b[0n"),
+                _ => {}
+            },
+            'c' => {
+                // Device Attributes: finge ser um VT102.
+                self.replies.extend_from_slice(b"\x1b[?6c");
+            }
             _ => {}
         }
     }
@@ -156,6 +173,11 @@ impl Term {
 
     pub fn size(&self) -> (usize, usize) {
         (self.screen.cols, self.screen.rows)
+    }
+
+    /// Respostas pendentes para o servidor (consultas de cursor/atributos). Esvazia a fila.
+    pub fn take_replies(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.screen.replies)
     }
 
     /// Redimensiona a grade, preservando o conteúdo que couber.
