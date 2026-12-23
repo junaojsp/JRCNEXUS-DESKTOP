@@ -43,15 +43,19 @@ fn build_icon() -> egui::IconData {
     let half = s / 2.0 - 8.0;
     let r = 48.0;
 
-    // Chevron ">"
-    let p_top = (82.0, 72.0);
-    let p_mid = (142.0, 120.0);
-    let p_bot = (82.0, 168.0);
-    let chev_th = 16.0;
-    // Underscore "_"
-    let u_a = (92.0, 186.0);
-    let u_b = (190.0, 186.0);
-    let und_th = 15.0;
+    // Marca "nexus": nó central ligado a 3 nós.
+    let cyg = s / 2.0;
+    let node_rad = 64.0;
+    let line_th = 13.0;
+    let node_r = 15.0;
+    let center_r = 22.0;
+    let base = -std::f32::consts::FRAC_PI_2;
+    let t = std::f32::consts::TAU / 3.0;
+    let nodes = [
+        (cx + node_rad * base.cos(), cyg + node_rad * base.sin()),
+        (cx + node_rad * (base + t).cos(), cyg + node_rad * (base + t).sin()),
+        (cx + node_rad * (base + 2.0 * t).cos(), cyg + node_rad * (base + 2.0 * t).sin()),
+    ];
 
     for y in 0..size {
         for x in 0..size {
@@ -76,11 +80,16 @@ fn build_icon() -> egui::IconData {
             let mut bb = (0xf6 as f32 - g).clamp(0.0, 255.0);
 
             // Glifo ">_" em branco
-            let d_ch = dist_seg(fx, fy, p_top, p_mid).min(dist_seg(fx, fy, p_mid, p_bot));
-            let d_un = dist_seg(fx, fy, u_a, u_b);
-            let a_ch = (chev_th / 2.0 + 0.5 - d_ch).clamp(0.0, 1.0);
-            let a_un = (und_th / 2.0 + 0.5 - d_un).clamp(0.0, 1.0);
-            let w = a_ch.max(a_un);
+            let mut w = 0.0f32;
+            for &(nx, ny) in &nodes {
+                let dl = dist_seg(fx, fy, (cx, cyg), (nx, ny));
+                let a_line = (line_th / 2.0 + 0.5 - dl).clamp(0.0, 1.0);
+                let dn = ((fx - nx).powi(2) + (fy - ny).powi(2)).sqrt();
+                let a_node = (node_r + 0.5 - dn).clamp(0.0, 1.0);
+                w = w.max(a_line).max(a_node);
+            }
+            let dc = ((fx - cx).powi(2) + (fy - cyg).powi(2)).sqrt();
+            w = w.max((center_r + 0.5 - dc).clamp(0.0, 1.0));
             rr = rr * (1.0 - w) + 255.0 * w;
             gg = gg * (1.0 - w) + 255.0 * w;
             bb = bb * (1.0 - w) + 255.0 * w;

@@ -260,6 +260,7 @@ pub struct JrcNexusApp {
     nav: Nav,
     proto_filter: Option<Protocol>,
     only_putty: bool,
+    only_favorites: bool,
     search: String,
     open: Option<usize>, // conexão aberta na tela de terminal
     server_mode: bool,   // false = Local
@@ -333,6 +334,7 @@ impl JrcNexusApp {
             nav: Nav::Conexoes,
             proto_filter: None,
             only_putty: false,
+            only_favorites: false,
             search: String::new(),
             open: None,
             server_mode: false,
@@ -356,6 +358,9 @@ impl JrcNexusApp {
             }
         }
         if self.only_putty && !c.via_putty {
+            return false;
+        }
+        if self.only_favorites && !c.favorite {
             return false;
         }
         if !self.search.trim().is_empty() {
@@ -715,8 +720,16 @@ fn top_bar(_app: &mut JrcNexusApp, ctx: &egui::Context) {
         .frame(egui::Frame::new().fill(Palette::PANEL).inner_margin(egui::Margin::symmetric(18, 8)))
         .show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
-                ui.label(RichText::new(">_").monospace().size(18.0).color(Palette::ACCENT).strong());
-                ui.add_space(6.0);
+                let (lr, _) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), Sense::hover());
+                ui.painter().rect(
+                    lr,
+                    egui::CornerRadius::same(8),
+                    Palette::ACCENT_DARK,
+                    egui::Stroke::new(1.0, Palette::ACCENT),
+                    egui::StrokeKind::Inside,
+                );
+                draw_logo(ui.painter(), lr.shrink(5.0), Palette::ACCENT);
+                ui.add_space(9.0);
                 ui.label(RichText::new("JRCNEXUS").size(18.0).strong().color(Palette::TEXT));
                 ui.label(RichText::new("DESKTOP").size(18.0).color(Palette::ACCENT).strong());
             });
@@ -730,14 +743,26 @@ fn side_bar(app: &mut JrcNexusApp, ctx: &egui::Context) {
         .frame(egui::Frame::new().fill(Palette::SIDEBAR).inner_margin(egui::Margin::same(12)))
         .show(ctx, |ui| {
             ui.add_space(6.0);
-            if nav_item(ui, "Conexões", app.nav == Nav::Conexoes && app.open.is_none()).clicked() {
+            let on_conns = app.open.is_none() && !app.only_favorites;
+            if nav_item(ui, "Conexões", on_conns).clicked() {
                 app.nav = Nav::Conexoes;
                 app.open = None;
+                app.only_favorites = false;
             }
             ui.add_space(4.0);
-            nav_item(ui, "Favoritos", false);
+            let on_fav = app.open.is_none() && app.only_favorites;
+            if nav_item(ui, "Favoritos", on_fav).clicked() {
+                app.nav = Nav::Conexoes;
+                app.open = None;
+                app.only_favorites = true;
+            }
             ui.add_space(4.0);
-            nav_item(ui, "Console serial", false);
+            if nav_item(ui, "Console serial", false).clicked() {
+                let mut f = ConnForm::nova();
+                f.protocol = Protocol::Serial;
+                f.port = String::new();
+                app.form = Some(f);
+            }
         });
 }
 
@@ -841,6 +866,7 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
     let mut to_delete: Option<usize> = None;
     let mut to_edit: Option<usize> = None;
     let mut to_move: Option<(usize, i32)> = None;
+    let mut to_fav: Option<usize> = None;
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         let gap = 12.0;
         let target = 300.0;
@@ -863,13 +889,16 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
                         .lock()
                         .ok()
                         .and_then(|m| m.get(&format!("{}:{}", c.host, c.port)).copied());
-                    let (del, edit, clicked, mv) = draw_card(ui, &c, card_w, card_h, online);
+                    let (del, edit, clicked, mv, fav) =
+                        draw_card(ui, &c, card_w, card_h, online);
                     if del {
                         to_delete = Some(i);
                     } else if edit {
                         to_edit = Some(i);
                     } else if mv != 0 {
                         to_move = Some((i, mv));
+                    } else if fav {
+                        to_fav = Some(i);
                     } else if clicked {
                         to_open = Some(i);
                     }
@@ -887,6 +916,9 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
         app.form = Some(ConnForm::editar(i, &app.connections[i]));
     } else if let Some((i, dir)) = to_move {
         app.move_connection(i, dir);
+    } else if let Some(i) = to_fav {
+        app.connections[i].favorite = !app.connections[i].favorite;
+        app.persist();
     } else if let Some(i) = to_open {
         app.open_session(i);
     }
@@ -899,7 +931,7 @@ fn draw_card(
     w: f32,
     h: f32,
     online: Option<bool>,
-) -> (bool, bool, bool, i32) {
+) -> (bool, bool, bool, i32, bool) {
     // Hover do card inteiro (clareia o fundo + realça a borda), detectado antes de desenhar.
     let hovered =
         ui.rect_contains_pointer(egui::Rect::from_min_size(ui.cursor().min, egui::vec2(w, h)));
@@ -917,6 +949,7 @@ fn draw_card(
             let mut edit = false;
             let mut mv = 0i32;
             let mut connect = false;
+            let mut fav = false;
 
             ui.vertical(|ui| {
                 // Linha 1: avatar colorido + nome/endereço
@@ -941,13 +974,30 @@ fn draw_card(
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
                             let (dot, _) =
-                                ui.allocate_exact_size(egui::vec2(10.0, 10.0), Sense::hover());
+                                ui.allocate_exact_size(egui::vec2(9.0, 9.0), Sense::hover());
                             let dcol = match online {
                                 Some(true) => Palette::GREEN,
                                 _ => Palette::DIM,
                             };
                             ui.painter().circle_filled(dot.center(), 4.0, dcol);
+                            ui.add_space(6.0);
                             ui.label(RichText::new(&c.name).strong().size(15.0).color(Palette::TEXT));
+                            // Estrela de favorito (canto superior direito)
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let (sr, sresp) =
+                                        ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::click());
+                                    let scol = if c.favorite { Palette::AMBER } else { Palette::DIM };
+                                    paint_star(ui.painter(), sr.center(), 8.0, scol);
+                                    if sresp.hovered() {
+                                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                    }
+                                    if sresp.clicked() {
+                                        fav = true;
+                                    }
+                                },
+                            );
                         });
                         ui.label(RichText::new(c.endpoint()).monospace().size(12.0).color(Palette::MUTED));
                     });
@@ -1009,14 +1059,14 @@ fn draw_card(
                     });
                 });
             });
-            (del, edit, mv, connect)
+            (del, edit, mv, connect, fav)
         });
         inner.inner
     });
 
     // Abrir é pelo botão "Conectar" (o hover do card já está no frame acima).
-    let (del, edit, mv, connect) = out.inner;
-    (del, edit, connect, mv)
+    let (del, edit, mv, connect, fav) = out.inner;
+    (del, edit, connect, mv, fav)
 }
 
 fn group_card(ui: &mut egui::Ui, icon: GIcon, title: &str, subtitle: &str, selected: bool) -> bool {
@@ -1818,6 +1868,35 @@ fn icon_down(p: &egui::Painter, rect: egui::Rect, c: Color32) {
     let cx = r.center().x;
     p.line_segment([egui::pos2(r.left(), r.top()), egui::pos2(cx, r.bottom())], s);
     p.line_segment([egui::pos2(cx, r.bottom()), egui::pos2(r.right(), r.top())], s);
+}
+
+/// Desenha uma estrela (contorno) — favorito.
+fn paint_star(p: &egui::Painter, center: egui::Pos2, r: f32, color: Color32) {
+    let r_in = r * 0.42;
+    let mut pts = Vec::with_capacity(10);
+    for i in 0..10 {
+        let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * i as f32 / 5.0;
+        let rad = if i % 2 == 0 { r } else { r_in };
+        pts.push(egui::pos2(center.x + rad * a.cos(), center.y + rad * a.sin()));
+    }
+    p.add(egui::Shape::Path(egui::epaint::PathShape::closed_line(
+        pts,
+        egui::Stroke::new(1.6, color),
+    )));
+}
+
+/// Marca "nexus": nó central ligado a 3 nós — logo do JRCNEXUS.
+fn draw_logo(p: &egui::Painter, rect: egui::Rect, c: Color32) {
+    let cen = rect.center();
+    let rad = rect.width().min(rect.height()) * 0.42;
+    let base = -std::f32::consts::FRAC_PI_2;
+    for k in 0..3 {
+        let a = base + k as f32 * std::f32::consts::TAU / 3.0;
+        let n = egui::pos2(cen.x + rad * a.cos(), cen.y + rad * a.sin());
+        p.line_segment([cen, n], egui::Stroke::new(1.6, c));
+        p.circle_filled(n, 2.2, c);
+    }
+    p.circle_filled(cen, 3.0, c);
 }
 
 /// Item da barra lateral (ativo = fundo azul-escuro + borda azul).
