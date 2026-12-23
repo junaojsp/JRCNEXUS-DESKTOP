@@ -712,19 +712,32 @@ fn side_bar(app: &mut JrcNexusApp, ctx: &egui::Context) {
 fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
     // Cabeçalho
     ui.horizontal(|ui| {
-        ui.heading(RichText::new("Conexões").size(26.0).strong());
+        ui.vertical(|ui| {
+            ui.heading(RichText::new("Conexões").size(26.0).strong().color(Palette::TEXT));
+            ui.label(
+                RichText::new(format!("{} equipamentos", app.connections.len()))
+                    .size(13.0)
+                    .color(Palette::MUTED),
+            );
+        });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add(egui::Button::new(RichText::new("Serial").color(Palette::TEXT)))
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
             if ui
-                .add(egui::Button::new(RichText::new("+ Nova conexão").color(Color32::WHITE)).fill(Palette::ACCENT))
+                .add(
+                    egui::Button::new(RichText::new("+ Nova conexão").color(Color32::WHITE).strong())
+                        .fill(Palette::ACCENT)
+                        .min_size(egui::vec2(0.0, 34.0)),
+                )
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
             {
                 app.form = Some(ConnForm::nova());
             }
-            ui.add(egui::Button::new(RichText::new("Selecionar").color(Palette::MUTED)))
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            ui.add(
+                egui::Button::new(RichText::new("Selecionar").color(Palette::TEXT))
+                    .stroke(egui::Stroke::new(1.0, Palette::BORDER))
+                    .min_size(egui::vec2(0.0, 34.0)),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
         });
     });
 
@@ -757,12 +770,15 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
 
     // Busca
     theme::panel().show(ui, |ui| {
-        ui.add(
-            egui::TextEdit::singleline(&mut app.search)
-                .hint_text("Buscar por nome, endereço ou grupo")
-                .desired_width(f32::INFINITY)
-                .frame(false),
-        );
+        ui.horizontal(|ui| {
+            action_icon(ui, icon_search);
+            ui.add(
+                egui::TextEdit::singleline(&mut app.search)
+                    .hint_text("Buscar por nome, endereço ou grupo")
+                    .desired_width(f32::INFINITY)
+                    .frame(false),
+            );
+        });
     });
 
     ui.add_space(14.0);
@@ -798,7 +814,7 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
         let avail = ui.available_width();
         let cols = (((avail + gap) / (target + gap)).floor() as usize).max(1);
         let card_w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).floor();
-        let card_h = 86.0;
+        let card_h = 130.0;
 
         ui.spacing_mut().item_spacing.y = 0.0;
         for (ri, chunk) in filtered.chunks(cols).enumerate() {
@@ -846,74 +862,97 @@ fn draw_card(ui: &mut egui::Ui, c: &Connection, w: f32, h: f32) -> (bool, bool, 
             let mut del = false;
             let mut edit = false;
             let mut mv = 0i32;
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                // ícone de terminal
-                {
+            let mut connect = false;
+
+            ui.vertical(|ui| {
+                // Linha 1: avatar colorido + nome/endereço
+                ui.horizontal(|ui| {
                     let fab = c.fabricante.trim();
-                    let (fill, txt, tcol) = if fab.is_empty() {
-                        (Palette::ACCENT_DARK, ">_".to_string(), Palette::ACCENT)
+                    let (ini, col) = if fab.is_empty() {
+                        vendor_look(&c.name)
                     } else {
-                        let (ini, col) = vendor_look(fab);
-                        (col, ini, Color32::WHITE)
+                        vendor_look(fab)
                     };
+                    let tint = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 40);
+                    let edge = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 115);
                     egui::Frame::new()
-                        .fill(fill)
-                        .corner_radius(egui::CornerRadius::same(8))
-                        .inner_margin(egui::Margin::same(8))
+                        .fill(tint)
+                        .stroke(egui::Stroke::new(1.0, edge))
+                        .corner_radius(egui::CornerRadius::same(10))
+                        .inner_margin(egui::Margin::symmetric(10, 9))
                         .show(ui, |ui| {
-                            ui.label(RichText::new(txt).monospace().strong().color(tcol).size(15.0));
+                            ui.label(RichText::new(ini).monospace().strong().color(col).size(15.0));
                         });
-                }
-                ui.add_space(4.0);
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(&c.name).strong().size(14.0).color(Palette::TEXT));
-                    ui.label(RichText::new(c.endpoint()).monospace().size(12.0).color(Palette::MUTED));
-                    ui.add_space(2.0);
-                    ui.horizontal(|ui| {
-                        match c.protocol {
-                            Protocol::Telnet => {
-                                theme::badge(ui, "TELNET", Palette::AMBER, Palette::AMBER_DARK)
-                            }
-                            _ => theme::badge(ui, c.protocol.label(), Palette::ACCENT, Palette::ACCENT_DARK),
+                    ui.add_space(8.0);
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(&c.name).strong().size(15.0).color(Palette::TEXT));
+                        ui.label(RichText::new(c.endpoint()).monospace().size(12.0).color(Palette::MUTED));
+                    });
+                });
+
+                ui.add_space(8.0);
+                // Badges de protocolo / acesso
+                ui.horizontal(|ui| {
+                    match c.protocol {
+                        Protocol::Telnet => {
+                            theme::badge(ui, "TELNET", Palette::AMBER, Palette::AMBER_DARK)
                         }
-                        if c.via_putty {
-                            theme::badge(ui, "PuTTY", Palette::MUTED, Palette::CHIP);
+                        _ => theme::badge(ui, c.protocol.label(), Palette::ACCENT, Palette::ACCENT_DARK),
+                    }
+                    if c.via_putty {
+                        theme::badge(ui, "PuTTY", Palette::MUTED, Palette::CHIP);
+                    }
+                });
+
+                ui.add_space(10.0);
+                // Linha 2: Conectar + ações (reordenar / editar / excluir)
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("Conectar").color(Color32::WHITE).size(13.0).strong(),
+                            )
+                            .fill(Palette::ACCENT)
+                            .min_size(egui::vec2(118.0, 30.0)),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        connect = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if action_icon(ui, icon_trash).on_hover_text("Remover").clicked() {
+                            del = true;
+                        }
+                        if action_icon(ui, icon_pencil).on_hover_text("Editar").clicked() {
+                            edit = true;
+                        }
+                        if action_icon(ui, icon_down).on_hover_text("Descer").clicked() {
+                            mv = 1;
+                        }
+                        if action_icon(ui, icon_up).on_hover_text("Subir").clicked() {
+                            mv = -1;
                         }
                     });
                 });
-                // ações: reordenar / editar / excluir (canto superior direito)
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-                    if action_icon(ui, icon_trash).on_hover_text("Remover").clicked() {
-                        del = true;
-                    }
-                    if action_icon(ui, icon_pencil).on_hover_text("Editar").clicked() {
-                        edit = true;
-                    }
-                    if action_icon(ui, icon_down).on_hover_text("Descer").clicked() {
-                        mv = 1;
-                    }
-                    if action_icon(ui, icon_up).on_hover_text("Subir").clicked() {
-                        mv = -1;
-                    }
-                });
             });
-            (del, edit, mv)
+            (del, edit, mv, connect)
         });
         inner.inner
     });
 
-    let (del, edit, mv) = out.inner;
+    let (del, edit, mv, connect) = out.inner;
     let resp = out.response.interact(Sense::click());
     if resp.hovered() {
         ui.painter().rect_stroke(
             resp.rect,
-            egui::CornerRadius::same(10),
+            egui::CornerRadius::same(12),
             egui::Stroke::new(1.5, Palette::ACCENT),
             egui::StrokeKind::Inside,
         );
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    (del, edit, resp.clicked(), mv)
+    (del, edit, resp.clicked() || connect, mv)
 }
 
 fn group_card(ui: &mut egui::Ui, icon: GIcon, title: &str, subtitle: &str, selected: bool) -> bool {
@@ -1715,6 +1754,17 @@ fn icon_down(p: &egui::Painter, rect: egui::Rect, c: Color32) {
     let cx = r.center().x;
     p.line_segment([egui::pos2(r.left(), r.top()), egui::pos2(cx, r.bottom())], s);
     p.line_segment([egui::pos2(cx, r.bottom()), egui::pos2(r.right(), r.top())], s);
+}
+
+fn icon_search(p: &egui::Painter, rect: egui::Rect, c: Color32) {
+    // Lupa: círculo + cabo.
+    let r = rect.shrink(4.0);
+    let cen = egui::pos2(r.left() + r.width() * 0.42, r.top() + r.height() * 0.42);
+    let rad = r.width() * 0.26;
+    p.circle_stroke(cen, rad, egui::Stroke::new(1.6, c));
+    let a = egui::pos2(cen.x + rad * 0.72, cen.y + rad * 0.72);
+    let b = egui::pos2(r.right(), r.bottom());
+    p.line_segment([a, b], egui::Stroke::new(1.8, c));
 }
 
 fn icon_grid(p: &egui::Painter, rect: egui::Rect, c: Color32) {
