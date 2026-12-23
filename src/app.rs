@@ -921,17 +921,30 @@ fn draw_card(ui: &mut egui::Ui, c: &Connection, w: f32, h: f32) -> (bool, bool, 
                         connect = true;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if action_icon(ui, icon_trash).on_hover_text("Remover").clicked() {
-                            del = true;
-                        }
-                        if action_icon(ui, icon_pencil).on_hover_text("Editar").clicked() {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        // Menu "..." com reordenar e remover
+                        ui.menu_button(
+                            RichText::new("•••").size(15.0).strong().color(Palette::MUTED),
+                            |ui| {
+                                ui.set_min_width(150.0);
+                                if ui.button("Subir").clicked() {
+                                    mv = -1;
+                                }
+                                if ui.button("Descer").clicked() {
+                                    mv = 1;
+                                }
+                                ui.separator();
+                                if ui
+                                    .button(RichText::new("Remover").color(Palette::AMBER))
+                                    .clicked()
+                                {
+                                    del = true;
+                                }
+                            },
+                        );
+                        // Editar
+                        if icon_btn(ui, icon_pencil).on_hover_text("Editar").clicked() {
                             edit = true;
-                        }
-                        if action_icon(ui, icon_down).on_hover_text("Descer").clicked() {
-                            mv = 1;
-                        }
-                        if action_icon(ui, icon_up).on_hover_text("Subir").clicked() {
-                            mv = -1;
                         }
                     });
                 });
@@ -942,7 +955,9 @@ fn draw_card(ui: &mut egui::Ui, c: &Connection, w: f32, h: f32) -> (bool, bool, 
     });
 
     let (del, edit, mv, connect) = out.inner;
-    let resp = out.response.interact(Sense::click());
+    // Só realce de hover no card; abrir é pelo botão "Conectar" (evita conflito
+    // de clique com o menu "..." e os botões de ação).
+    let resp = out.response.interact(Sense::hover());
     if resp.hovered() {
         ui.painter().rect_stroke(
             resp.rect,
@@ -950,9 +965,8 @@ fn draw_card(ui: &mut egui::Ui, c: &Connection, w: f32, h: f32) -> (bool, bool, 
             egui::Stroke::new(1.5, Palette::ACCENT),
             egui::StrokeKind::Inside,
         );
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    (del, edit, resp.clicked() || connect, mv)
+    (del, edit, connect, mv)
 }
 
 fn group_card(ui: &mut egui::Ui, icon: GIcon, title: &str, subtitle: &str, selected: bool) -> bool {
@@ -1754,6 +1768,27 @@ fn icon_down(p: &egui::Painter, rect: egui::Rect, c: Color32) {
     let cx = r.center().x;
     p.line_segment([egui::pos2(r.left(), r.top()), egui::pos2(cx, r.bottom())], s);
     p.line_segment([egui::pos2(cx, r.bottom()), egui::pos2(r.right(), r.top())], s);
+}
+
+/// Botão de ícone com borda (visível), usado nos cards (editar / menu).
+fn icon_btn(ui: &mut egui::Ui, draw: fn(&egui::Painter, egui::Rect, Color32)) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(34.0, 30.0), Sense::click());
+    let hov = resp.hovered();
+    let bg = if hov { Palette::CARD_HOVER } else { Palette::CARD };
+    let border = if hov { Palette::ACCENT } else { Palette::BORDER };
+    ui.painter().rect(
+        rect,
+        egui::CornerRadius::same(8),
+        bg,
+        egui::Stroke::new(1.0, border),
+        egui::StrokeKind::Inside,
+    );
+    let col = if hov { Palette::TEXT } else { Palette::MUTED };
+    draw(ui.painter(), rect, col);
+    if hov {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
 }
 
 fn icon_search(p: &egui::Painter, rect: egui::Rect, c: Color32) {
