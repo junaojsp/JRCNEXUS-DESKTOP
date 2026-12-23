@@ -56,6 +56,14 @@ pub fn apply(ctx: &egui::Context) {
     v.selection.bg_fill = Palette::ACCENT_SOFT;
     v.selection.stroke = Stroke::new(1.0, Palette::ACCENT);
 
+    // Cantos arredondados em botões/widgets (mais próximo da referência).
+    let cr = CornerRadius::same(9);
+    v.widgets.noninteractive.corner_radius = cr;
+    v.widgets.inactive.corner_radius = cr;
+    v.widgets.hovered.corner_radius = cr;
+    v.widgets.active.corner_radius = cr;
+    v.widgets.open.corner_radius = cr;
+
     ctx.set_visuals(v);
 
     let mut style = (*ctx.style()).clone();
@@ -69,8 +77,8 @@ pub fn card() -> egui::Frame {
     egui::Frame::new()
         .fill(Palette::CARD)
         .stroke(Stroke::new(1.0, Palette::BORDER))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::same(12))
+        .corner_radius(CornerRadius::same(14))
+        .inner_margin(Margin::same(14))
 }
 
 /// Frame escuro para janelas (Arquivos, Snippets, formulário) — garante o fundo do tema.

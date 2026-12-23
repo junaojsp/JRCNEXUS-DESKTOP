@@ -276,6 +276,8 @@ pub struct JrcNexusApp {
     flash: String,
     // Janela de Arquivos (SFTP), aberta sob demanda.
     files: Option<FileBrowser>,
+    // Status online de cada host:porta (preenchido por uma thread de ping em 2º plano).
+    status: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, bool>>>,
 }
 
 const TERM_COLS: usize = 120;
@@ -290,8 +292,44 @@ impl JrcNexusApp {
         } else {
             model::seed()
         };
+
+        // Thread de ping: marca cada host como online/offline (bolinha de status).
+        let status: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, bool>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+        {
+            let status = status.clone();
+            let ctx = cc.egui_ctx.clone();
+            let targets: Vec<(String, u16)> =
+                connections.iter().map(|c| (c.host.clone(), c.port)).collect();
+            std::thread::spawn(move || {
+                use std::net::ToSocketAddrs;
+                loop {
+                    for (host, port) in &targets {
+                        let ok = (host.as_str(), *port)
+                            .to_socket_addrs()
+                            .ok()
+                            .and_then(|mut it| it.next())
+                            .map(|addr| {
+                                std::net::TcpStream::connect_timeout(
+                                    &addr,
+                                    std::time::Duration::from_secs(2),
+                                )
+                                .is_ok()
+                            })
+                            .unwrap_or(false);
+                        if let Ok(mut m) = status.lock() {
+                            m.insert(format!("{host}:{port}"), ok);
+                        }
+                    }
+                    ctx.request_repaint();
+                    std::thread::sleep(std::time::Duration::from_secs(20));
+                }
+            });
+        }
+
         Self {
             connections,
+            status,
             nav: Nav::Conexoes,
             proto_filter: None,
             only_putty: false,
@@ -691,21 +729,15 @@ fn side_bar(app: &mut JrcNexusApp, ctx: &egui::Context) {
         .exact_width(230.0)
         .frame(egui::Frame::new().fill(Palette::SIDEBAR).inner_margin(egui::Margin::same(12)))
         .show(ctx, |ui| {
-            ui.add_space(4.0);
-            let items = [(Nav::Conexoes, "Conexões")];
-            for (nav, label) in items {
-                let selected = app.nav == nav && app.open.is_none();
-                let resp = ui
-                    .add_sized(
-                        [ui.available_width(), 34.0],
-                        egui::SelectableLabel::new(selected, RichText::new(label).size(14.0)),
-                    )
-                    .on_hover_cursor(egui::CursorIcon::PointingHand);
-                if resp.clicked() {
-                    app.nav = nav;
-                    app.open = None;
-                }
+            ui.add_space(6.0);
+            if nav_item(ui, "Conexões", app.nav == Nav::Conexoes && app.open.is_none()).clicked() {
+                app.nav = Nav::Conexoes;
+                app.open = None;
             }
+            ui.add_space(4.0);
+            nav_item(ui, "Favoritos", false);
+            ui.add_space(4.0);
+            nav_item(ui, "Console serial", false);
         });
 }
 
@@ -734,8 +766,9 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
             }
             ui.add(
                 egui::Button::new(RichText::new("Selecionar").color(Palette::TEXT))
+                    .fill(Palette::CARD)
                     .stroke(egui::Stroke::new(1.0, Palette::BORDER))
-                    .min_size(egui::vec2(0.0, 34.0)),
+                    .min_size(egui::vec2(96.0, 34.0)),
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         });
@@ -814,7 +847,7 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
         let avail = ui.available_width();
         let cols = (((avail + gap) / (target + gap)).floor() as usize).max(1);
         let card_w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).floor();
-        let card_h = 142.0;
+        let card_h = 150.0;
 
         ui.spacing_mut().item_spacing.y = 0.0;
         for (ri, chunk) in filtered.chunks(cols).enumerate() {
@@ -825,7 +858,12 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 for (k, &i) in chunk.iter().enumerate() {
                     let c = app.connections[i].clone();
-                    let (del, edit, clicked, mv) = draw_card(ui, &c, card_w, card_h);
+                    let online = app
+                        .status
+                        .lock()
+                        .ok()
+                        .and_then(|m| m.get(&format!("{}:{}", c.host, c.port)).copied());
+                    let (del, edit, clicked, mv) = draw_card(ui, &c, card_w, card_h, online);
                     if del {
                         to_delete = Some(i);
                     } else if edit {
@@ -855,10 +893,26 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
 }
 
 /// Desenha um card. Retorna (excluir, editar, abrir, mover: -1=subir, +1=descer).
-fn draw_card(ui: &mut egui::Ui, c: &Connection, w: f32, h: f32) -> (bool, bool, bool, i32) {
+fn draw_card(
+    ui: &mut egui::Ui,
+    c: &Connection,
+    w: f32,
+    h: f32,
+    online: Option<bool>,
+) -> (bool, bool, bool, i32) {
+    // Hover do card inteiro (clareia o fundo + realça a borda), detectado antes de desenhar.
+    let hovered =
+        ui.rect_contains_pointer(egui::Rect::from_min_size(ui.cursor().min, egui::vec2(w, h)));
+    let card_bg = if hovered { Palette::CARD_HOVER } else { Palette::CARD };
+    let card_border = if hovered { Palette::ACCENT } else { Palette::BORDER };
+    let frame = egui::Frame::new()
+        .fill(card_bg)
+        .stroke(egui::Stroke::new(1.0, card_border))
+        .corner_radius(egui::CornerRadius::same(14))
+        .inner_margin(egui::Margin::same(14));
     let out = ui.allocate_ui(egui::vec2(w, h), |ui| {
-        let inner = theme::card().show(ui, |ui| {
-            ui.set_min_size(egui::vec2(w - 24.0, h - 24.0));
+        let inner = frame.show(ui, |ui| {
+            ui.set_min_size(egui::vec2(w - 28.0, h - 28.0));
             let mut del = false;
             let mut edit = false;
             let mut mv = 0i32;
@@ -885,7 +939,16 @@ fn draw_card(ui: &mut egui::Ui, c: &Connection, w: f32, h: f32) -> (bool, bool, 
                         });
                     ui.add_space(8.0);
                     ui.vertical(|ui| {
-                        ui.label(RichText::new(&c.name).strong().size(15.0).color(Palette::TEXT));
+                        ui.horizontal(|ui| {
+                            let (dot, _) =
+                                ui.allocate_exact_size(egui::vec2(10.0, 10.0), Sense::hover());
+                            let dcol = match online {
+                                Some(true) => Palette::GREEN,
+                                _ => Palette::DIM,
+                            };
+                            ui.painter().circle_filled(dot.center(), 4.0, dcol);
+                            ui.label(RichText::new(&c.name).strong().size(15.0).color(Palette::TEXT));
+                        });
                         ui.label(RichText::new(c.endpoint()).monospace().size(12.0).color(Palette::MUTED));
                     });
                 });
@@ -951,18 +1014,8 @@ fn draw_card(ui: &mut egui::Ui, c: &Connection, w: f32, h: f32) -> (bool, bool, 
         inner.inner
     });
 
+    // Abrir é pelo botão "Conectar" (o hover do card já está no frame acima).
     let (del, edit, mv, connect) = out.inner;
-    // Só realce de hover no card; abrir é pelo botão "Conectar" (evita conflito
-    // de clique com o menu "..." e os botões de ação).
-    let resp = out.response.interact(Sense::hover());
-    if resp.hovered() {
-        ui.painter().rect_stroke(
-            resp.rect,
-            egui::CornerRadius::same(12),
-            egui::Stroke::new(1.5, Palette::ACCENT),
-            egui::StrokeKind::Inside,
-        );
-    }
     (del, edit, connect, mv)
 }
 
@@ -1765,6 +1818,44 @@ fn icon_down(p: &egui::Painter, rect: egui::Rect, c: Color32) {
     let cx = r.center().x;
     p.line_segment([egui::pos2(r.left(), r.top()), egui::pos2(cx, r.bottom())], s);
     p.line_segment([egui::pos2(cx, r.bottom()), egui::pos2(r.right(), r.top())], s);
+}
+
+/// Item da barra lateral (ativo = fundo azul-escuro + borda azul).
+fn nav_item(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 38.0), Sense::click());
+    let hov = resp.hovered();
+    let bg = if active {
+        Palette::ACCENT_DARK
+    } else if hov {
+        Palette::CARD
+    } else {
+        Color32::TRANSPARENT
+    };
+    let border = if active { Palette::ACCENT } else { Color32::TRANSPARENT };
+    ui.painter().rect(
+        rect,
+        egui::CornerRadius::same(10),
+        bg,
+        egui::Stroke::new(1.0, border),
+        egui::StrokeKind::Inside,
+    );
+    let txt = if active {
+        Color32::from_rgb(0xcf, 0xe0, 0xff)
+    } else {
+        Palette::MUTED
+    };
+    ui.painter().text(
+        egui::pos2(rect.left() + 14.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(14.0),
+        txt,
+    );
+    if hov {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
 }
 
 /// Botão "Conectar" largo (azul-escuro + borda, vira azul sólido no hover).
