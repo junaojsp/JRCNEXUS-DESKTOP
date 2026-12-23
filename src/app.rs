@@ -335,14 +335,13 @@ impl JrcNexusApp {
     fn open_session(&mut self, idx: usize) {
         let c = self.connections[idx].clone();
 
-        // "Acessar via: PuTTY" abre o PuTTY externo (ideal para a cripto legada dos
-        // switches Huawei/roteadores). Telnet nunca usa PuTTY, pois ele não envia a
-        // senha automática no Telnet.
-        if c.via_putty && c.protocol != Protocol::Telnet && launch_putty(&c) {
+        // Preferência do usuário: abrir tudo pelo PuTTY externo. O terminal embutido
+        // fica apenas como fallback, caso o PuTTY não seja encontrado na máquina.
+        if launch_putty(&c) {
             return;
         }
 
-        // Terminal embutido (dentro do app), com auto-login.
+        // Fallback: terminal embutido (dentro do app), com auto-login.
         self.open = Some(idx);
         self.focus_term = true;
         self.session = None;
