@@ -814,7 +814,7 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
         let avail = ui.available_width();
         let cols = (((avail + gap) / (target + gap)).floor() as usize).max(1);
         let card_w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).floor();
-        let card_h = 130.0;
+        let card_h = 142.0;
 
         ui.spacing_mut().item_spacing.y = 0.0;
         for (ri, chunk) in filtered.chunks(cols).enumerate() {
@@ -905,26 +905,27 @@ fn draw_card(ui: &mut egui::Ui, c: &Connection, w: f32, h: f32) -> (bool, bool, 
                 });
 
                 ui.add_space(10.0);
-                // Linha 2: Conectar + ações (reordenar / editar / excluir)
+                // Linha 2: Conectar (largo) + Editar + menu "..."
                 ui.horizontal(|ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new("Conectar").color(Color32::WHITE).size(13.0).strong(),
-                            )
-                            .fill(Palette::ACCENT)
-                            .min_size(egui::vec2(118.0, 30.0)),
-                        )
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked()
-                    {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let actions_w = 90.0; // editar + menu + espaços
+                    let connect_w = (ui.available_width() - actions_w).max(100.0);
+                    if connect_btn(ui, connect_w) {
                         connect = true;
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        // Menu "..." com reordenar e remover
+                    if icon_btn(ui, icon_pencil).on_hover_text("Editar").clicked() {
+                        edit = true;
+                    }
+                    ui.scope(|ui| {
+                        ui.visuals_mut().widgets.inactive.weak_bg_fill = Palette::CARD_HOVER;
+                        ui.visuals_mut().widgets.inactive.bg_fill = Palette::CARD_HOVER;
+                        ui.visuals_mut().widgets.inactive.bg_stroke =
+                            egui::Stroke::new(1.0, Palette::BORDER);
+                        ui.visuals_mut().widgets.hovered.bg_stroke =
+                            egui::Stroke::new(1.0, Palette::ACCENT);
+                        ui.spacing_mut().button_padding = egui::vec2(10.0, 8.0);
                         ui.menu_button(
-                            RichText::new("•••").size(15.0).strong().color(Palette::MUTED),
+                            RichText::new("•••").size(14.0).strong().color(Palette::MUTED),
                             |ui| {
                                 ui.set_min_width(150.0);
                                 if ui.button("Subir").clicked() {
@@ -942,10 +943,6 @@ fn draw_card(ui: &mut egui::Ui, c: &Connection, w: f32, h: f32) -> (bool, bool, 
                                 }
                             },
                         );
-                        // Editar
-                        if icon_btn(ui, icon_pencil).on_hover_text("Editar").clicked() {
-                            edit = true;
-                        }
                     });
                 });
             });
@@ -1770,11 +1767,40 @@ fn icon_down(p: &egui::Painter, rect: egui::Rect, c: Color32) {
     p.line_segment([egui::pos2(cx, r.bottom()), egui::pos2(r.right(), r.top())], s);
 }
 
-/// Botão de ícone com borda (visível), usado nos cards (editar / menu).
-fn icon_btn(ui: &mut egui::Ui, draw: fn(&egui::Painter, egui::Rect, Color32)) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(34.0, 30.0), Sense::click());
+/// Botão "Conectar" largo (azul-escuro + borda, vira azul sólido no hover).
+fn connect_btn(ui: &mut egui::Ui, width: f32) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 34.0), Sense::click());
     let hov = resp.hovered();
-    let bg = if hov { Palette::CARD_HOVER } else { Palette::CARD };
+    let (bg, txt) = if hov {
+        (Palette::ACCENT, Color32::WHITE)
+    } else {
+        (Palette::ACCENT_DARK, Color32::from_rgb(0xbc, 0xd4, 0xff))
+    };
+    ui.painter().rect(
+        rect,
+        egui::CornerRadius::same(9),
+        bg,
+        egui::Stroke::new(1.0, Palette::ACCENT),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "Conectar",
+        egui::FontId::proportional(13.5),
+        txt,
+    );
+    if hov {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.clicked()
+}
+
+/// Botão de ícone com fundo e borda (visível), usado nos cards (editar / menu).
+fn icon_btn(ui: &mut egui::Ui, draw: fn(&egui::Painter, egui::Rect, Color32)) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(34.0, 32.0), Sense::click());
+    let hov = resp.hovered();
+    let bg = if hov { Palette::PANEL } else { Palette::CARD_HOVER };
     let border = if hov { Palette::ACCENT } else { Palette::BORDER };
     ui.painter().rect(
         rect,
@@ -1784,7 +1810,7 @@ fn icon_btn(ui: &mut egui::Ui, draw: fn(&egui::Painter, egui::Rect, Color32)) ->
         egui::StrokeKind::Inside,
     );
     let col = if hov { Palette::TEXT } else { Palette::MUTED };
-    draw(ui.painter(), rect, col);
+    draw(ui.painter(), rect.shrink(7.0), col);
     if hov {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
