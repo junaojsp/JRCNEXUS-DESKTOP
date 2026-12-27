@@ -531,8 +531,19 @@ impl JrcNexusApp {
             .add_filter("JSON", &["json"])
             .save_file()
         {
-            self.notice = match vault::export_to(&path, &self.connections) {
-                Ok(()) => format!("Exportado: {} conexões", self.connections.len()),
+            // Exporta SOMENTE os dados das conexões — sem senha e sem chave SSH.
+            let sanitized: Vec<Connection> = self
+                .connections
+                .iter()
+                .map(|c| {
+                    let mut c = c.clone();
+                    c.password.clear();
+                    c.ssh_key.clear();
+                    c
+                })
+                .collect();
+            self.notice = match vault::export_to(&path, &sanitized) {
+                Ok(()) => format!("Exportado: {} conexões (sem senhas)", sanitized.len()),
                 Err(e) => format!("Falha ao exportar: {e}"),
             };
         }
@@ -543,19 +554,35 @@ impl JrcNexusApp {
         if let Some(path) = rfd::FileDialog::new().add_filter("JSON", &["json"]).pick_file() {
             self.notice = match vault::import_from(&path) {
                 Ok(incoming) => {
-                    let before = self.connections.len();
+                    let mut added = 0usize;
+                    let mut updated = 0usize;
                     for c in incoming {
-                        let dup = self
+                        // Mesma conexão (nome+host+porta) é ATUALIZADA com os dados do
+                        // arquivo — inclusive usuário/senha/chave. Assim, importar por
+                        // cima das conexões de exemplo traz as senhas salvas.
+                        if let Some(e) = self
                             .connections
-                            .iter()
-                            .any(|e| e.name == c.name && e.host == c.host && e.port == c.port);
-                        if !dup {
+                            .iter_mut()
+                            .find(|e| e.name == c.name && e.host == c.host && e.port == c.port)
+                        {
+                            // Atualiza os dados, mas NÃO apaga senha/chave já salvas aqui
+                            // quando o arquivo vem sem elas (export "somente conexões").
+                            let mut c = c;
+                            if c.password.is_empty() {
+                                c.password = e.password.clone();
+                            }
+                            if c.ssh_key.is_empty() {
+                                c.ssh_key = e.ssh_key.clone();
+                            }
+                            *e = c;
+                            updated += 1;
+                        } else {
                             self.connections.push(c);
+                            added += 1;
                         }
                     }
-                    let added = self.connections.len() - before;
                     self.persist();
-                    format!("Importado: {added} nova(s) · duplicadas ignoradas")
+                    format!("Importado: {added} nova(s), {updated} atualizada(s)")
                 }
                 Err(e) => format!("Arquivo inválido: {e}"),
             };
