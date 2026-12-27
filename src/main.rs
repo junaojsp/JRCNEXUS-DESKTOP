@@ -20,7 +20,8 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([960.0, 600.0])
+            .with_min_inner_size([720.0, 520.0])
+            .with_maximized(true)
             .with_title("JRCNEXUS Desktop")
             .with_icon(Arc::new(build_icon())),
         ..Default::default()

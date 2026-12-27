@@ -852,6 +852,16 @@ fn side_bar(app: &mut JrcNexusApp, ctx: &egui::Context) {
 }
 
 fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
+    // Ações coletadas na grade (aplicadas depois de desenhar).
+    let mut to_open: Option<usize> = None;
+    let mut to_delete: Option<usize> = None;
+    let mut to_edit: Option<usize> = None;
+    let mut to_move: Option<(usize, i32)> = None;
+    let mut to_fav: Option<usize> = None;
+
+    // Página inteira rolável: em telas menores (ou com escala do Windows em
+    // 125%/150%) o conteúdo não fica mais cortado — rola tudo junto.
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
     // Cabeçalho
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
@@ -951,12 +961,7 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
     ui.add_space(8.0);
 
     // Grade de cards (uniforme, preenchendo a linha por igual)
-    let mut to_open: Option<usize> = None;
-    let mut to_delete: Option<usize> = None;
-    let mut to_edit: Option<usize> = None;
-    let mut to_move: Option<(usize, i32)> = None;
-    let mut to_fav: Option<usize> = None;
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+    {
         let gap = 12.0;
         let target = 300.0;
         let avail = ui.available_width();
@@ -997,7 +1002,8 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
                 }
             });
         }
-    });
+    }
+    }); // fim da página rolável
 
     if let Some(i) = to_delete {
         app.remove_connection(i);
