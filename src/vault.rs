@@ -59,6 +59,30 @@ pub fn load() -> Result<Vec<Connection>, String> {
     Ok(connections)
 }
 
+// ---- Exportar / importar configurações (JSON legível) ----
+// Arquivo em texto claro para backup e para levar as conexões de uma máquina
+// para outra (o cofre .bin é cifrado por conta do Windows e não migra sozinho).
+
+/// Grava as conexões num arquivo JSON escolhido pelo usuário (inclui usuário/senha/chave).
+pub fn export_to(path: &std::path::Path, conns: &[Connection]) -> Result<(), String> {
+    let store = Store {
+        schema: SCHEMA_CURRENT,
+        connections: conns.to_vec(),
+    };
+    let json = serde_json::to_vec_pretty(&store).map_err(|e| e.to_string())?;
+    std::fs::write(path, json).map_err(|e| e.to_string())
+}
+
+/// Lê conexões de um arquivo JSON exportado (aceita o formato com cabeçalho ou uma lista pura).
+pub fn import_from(path: &std::path::Path) -> Result<Vec<Connection>, String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    if let Ok(store) = serde_json::from_slice::<Store>(&bytes) {
+        return Ok(store.connections);
+    }
+    let list: Vec<Connection> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    Ok(list)
+}
+
 // ---- Snippets (comandos salvos) — JSON simples, não são segredo ----
 
 fn snippets_path() -> std::path::PathBuf {

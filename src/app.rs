@@ -279,6 +279,10 @@ pub struct JrcNexusApp {
     files: Option<FileBrowser>,
     // Status online de cada host:porta (preenchido por uma thread de ping em 2º plano).
     status: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, bool>>>,
+    // Menu lateral visível (pode ser recolhido em telas estreitas).
+    sidebar_open: bool,
+    // Aviso rápido na tela de Conexões (ex.: "Exportado: 20 conexões").
+    notice: String,
 }
 
 const TERM_COLS: usize = 120;
@@ -348,6 +352,8 @@ impl JrcNexusApp {
             snip_cmd: String::new(),
             flash: String::new(),
             files: None,
+            sidebar_open: true,
+            notice: String::new(),
         }
     }
 
@@ -517,6 +523,44 @@ impl JrcNexusApp {
     fn persist(&self) {
         let _ = vault::save(&self.connections);
     }
+
+    /// Exporta todas as conexões para um arquivo JSON (backup / migrar de máquina).
+    fn export_config(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .set_file_name("jrcnexus-conexoes.json")
+            .add_filter("JSON", &["json"])
+            .save_file()
+        {
+            self.notice = match vault::export_to(&path, &self.connections) {
+                Ok(()) => format!("Exportado: {} conexões", self.connections.len()),
+                Err(e) => format!("Falha ao exportar: {e}"),
+            };
+        }
+    }
+
+    /// Importa conexões de um JSON e junta às atuais (duplicadas por nome+host+porta são ignoradas).
+    fn import_config(&mut self) {
+        if let Some(path) = rfd::FileDialog::new().add_filter("JSON", &["json"]).pick_file() {
+            self.notice = match vault::import_from(&path) {
+                Ok(incoming) => {
+                    let before = self.connections.len();
+                    for c in incoming {
+                        let dup = self
+                            .connections
+                            .iter()
+                            .any(|e| e.name == c.name && e.host == c.host && e.port == c.port);
+                        if !dup {
+                            self.connections.push(c);
+                        }
+                    }
+                    let added = self.connections.len() - before;
+                    self.persist();
+                    format!("Importado: {added} nova(s) · duplicadas ignoradas")
+                }
+                Err(e) => format!("Arquivo inválido: {e}"),
+            };
+        }
+    }
 }
 
 impl eframe::App for JrcNexusApp {
@@ -524,7 +568,9 @@ impl eframe::App for JrcNexusApp {
         self.drain_ssh(ctx);
         self.drain_files(ctx);
         top_bar(self, ctx);
-        side_bar(self, ctx);
+        if self.sidebar_open {
+            side_bar(self, ctx);
+        }
 
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(Palette::BG).inner_margin(egui::Margin::same(18)))
@@ -714,12 +760,19 @@ fn form_window(app: &mut JrcNexusApp, ctx: &egui::Context) {
     }
 }
 
-fn top_bar(_app: &mut JrcNexusApp, ctx: &egui::Context) {
+fn top_bar(app: &mut JrcNexusApp, ctx: &egui::Context) {
     egui::TopBottomPanel::top("topbar")
         .exact_height(56.0)
         .frame(egui::Frame::new().fill(Palette::PANEL).inner_margin(egui::Margin::symmetric(18, 8)))
         .show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
+                if icon_btn(ui, icon_menu)
+                    .on_hover_text("Mostrar/ocultar menu")
+                    .clicked()
+                {
+                    app.sidebar_open = !app.sidebar_open;
+                }
+                ui.add_space(10.0);
                 let (lr, _) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), Sense::hover());
                 ui.painter().rect(
                     lr,
@@ -732,8 +785,40 @@ fn top_bar(_app: &mut JrcNexusApp, ctx: &egui::Context) {
                 ui.add_space(9.0);
                 ui.label(RichText::new("JRCNEXUS").size(18.0).strong().color(Palette::TEXT));
                 ui.label(RichText::new("DESKTOP").size(18.0).color(Palette::ACCENT).strong());
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if bar_btn(ui, "Importar") {
+                        app.import_config();
+                    }
+                    ui.add_space(8.0);
+                    if bar_btn(ui, "Exportar") {
+                        app.export_config();
+                    }
+                });
             });
         });
+}
+
+/// Botão pequeno da barra superior (contorno), ex.: Exportar / Importar.
+fn bar_btn(ui: &mut egui::Ui, label: &str) -> bool {
+    ui.add(
+        egui::Button::new(RichText::new(label).color(Palette::TEXT).size(13.0))
+            .fill(Palette::CARD)
+            .stroke(egui::Stroke::new(1.0, Palette::BORDER))
+            .min_size(egui::vec2(0.0, 30.0)),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+    .clicked()
+}
+
+/// Ícone de menu (três traços) para recolher/abrir a barra lateral.
+fn icon_menu(p: &egui::Painter, rect: egui::Rect, c: Color32) {
+    let r = rect.shrink(2.0);
+    let s = egui::Stroke::new(1.8, c);
+    for yf in [0.18f32, 0.5, 0.82] {
+        let y = r.top() + r.height() * yf;
+        p.line_segment([egui::pos2(r.left(), y), egui::pos2(r.right(), y)], s);
+    }
 }
 
 fn side_bar(app: &mut JrcNexusApp, ctx: &egui::Context) {
@@ -776,6 +861,10 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
                     .size(13.0)
                     .color(Palette::MUTED),
             );
+            if !app.notice.is_empty() {
+                ui.add_space(2.0);
+                ui.label(RichText::new(&app.notice).size(12.0).color(Palette::GREEN));
+            }
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
@@ -805,7 +894,7 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
     let total = app.connections.len();
     let ssh = app.connections.iter().filter(|c| c.protocol == Protocol::Ssh).count();
     let telnet = app.connections.iter().filter(|c| c.protocol == Protocol::Telnet).count();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Protocolo").color(Palette::MUTED).size(13.0));
         if ui.selectable_label(app.proto_filter.is_none(), format!("Todos {total}")).clicked() {
             app.proto_filter = None;
@@ -845,7 +934,7 @@ fn connections_view(app: &mut JrcNexusApp, ui: &mut egui::Ui) {
     ui.label(RichText::new("Grupos").size(15.0).strong());
     ui.add_space(6.0);
     let putty_count = app.connections.iter().filter(|c| c.via_putty).count();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if group_card(ui, GIcon::Grid, "Todos", &format!("{total} equipamentos"), !app.only_putty) {
             app.only_putty = false;
         }
