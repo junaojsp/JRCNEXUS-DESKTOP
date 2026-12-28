@@ -531,19 +531,10 @@ impl JrcNexusApp {
             .add_filter("JSON", &["json"])
             .save_file()
         {
-            // Exporta SOMENTE os dados das conexões — sem senha e sem chave SSH.
-            let sanitized: Vec<Connection> = self
-                .connections
-                .iter()
-                .map(|c| {
-                    let mut c = c.clone();
-                    c.password.clear();
-                    c.ssh_key.clear();
-                    c
-                })
-                .collect();
-            self.notice = match vault::export_to(&path, &sanitized) {
-                Ok(()) => format!("Exportado: {} conexões (sem senhas)", sanitized.len()),
+            // Exporta tudo, INCLUINDO usuário/senha/chave (texto puro no JSON),
+            // para a senha ir junto ao migrar de máquina.
+            self.notice = match vault::export_to(&path, &self.connections) {
+                Ok(()) => format!("Exportado: {} conexões (com senhas)", self.connections.len()),
                 Err(e) => format!("Falha ao exportar: {e}"),
             };
         }
